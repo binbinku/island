@@ -5,9 +5,36 @@ import { basinAt } from './landforms'
 import type { ObstacleGrid } from './obstacles'
 import type { Outcrops } from './outcrops'
 import { channelAt } from './river'
-import { heightAt, mainIslandSpan, slopeAt } from './terrain'
+import { heightAt, inlandWaterAt, mainIslandSpan, seeded, slopeAt } from './terrain'
+import { reservedForScenery } from './infrastructureLayout'
 
 type Beach = { x: number; y: number; z: number; yaw: number }
+export type GroundSpot = {x:number;z:number}
+
+function starterSpots(beach:Beach, obstacles:ObstacleGrid, rocks:Outcrops['surfaces']) {
+  const spots:GroundSpot[]=[]
+  const random=seeded(Math.round(beach.x*43+beach.z*307))
+  // Start with the view down the beach. Verify the walk, including the ground
+  // between the spawn and the pickup, before accepting this starting beach.
+  for (const band of [5,11,19,28,36]) {
+    for (let i=0;i<24;i++) {
+      const radius=Math.min(38,(band+5*(i%3))*(.76+.32*random()))
+      const angle=beach.yaw+(Math.ceil(i/2)*(i%2 ? 1 : -1)+random()*.6)*Math.PI/12
+      const dx=-Math.sin(angle), dz=-Math.cos(angle)
+      const x=beach.x+dx*radius,z=beach.z+dz*radius
+      if (reservedForScenery(x,z,.55) || spots.some(p=>(p.x-x)**2+(p.z-z)**2<5)) continue
+      let clear=true
+      for (let step=1;step<=Math.ceil(radius*2);step++) {
+        const d=Math.min(step*.5,radius)
+        const px=beach.x+dx*d,pz=beach.z+dz*d, y=heightAt(px,pz)
+        if (y<.4 || slopeAt(px,pz)>.65 || inlandWaterAt(px,pz,y) || obstacles.blocked(px,pz,.5) ||
+            rocks.clearance(px,pz,.4)>y+.015) { clear=false; break }
+      }
+      if (clear) spots.push({x,z})
+      if (spots.length===24) return spots
+    }
+  }
+}
 
 export function chooseCoastalSpawn(obstacles: ObstacleGrid, rocks: Outcrops['surfaces'], random = Math.random) {
   const beaches: Record<Biome, Beach[]> = { temperate: [], desert: [], snow: [] }
@@ -44,7 +71,14 @@ export function chooseCoastalSpawn(obstacles: ObstacleGrid, rocks: Outcrops['sur
 
   // Give each biome the same chance regardless of the length of its coastline.
   const regions = Object.values(beaches).filter(points => points.length > 0)
-  if (!regions.length) throw new Error('主岛沿海没有可用的出生点')
-  const region = regions[Math.floor(random() * regions.length)]
-  return region[Math.floor(random() * region.length)]
+  while (regions.length) {
+    const i=Math.floor(random()*regions.length), region=regions[i]
+    while (region.length) {
+      const [beach]=region.splice(Math.floor(random()*region.length),1)
+      const starters=starterSpots(beach,obstacles,rocks)
+      if (starters) return {...beach,starters}
+    }
+    regions.splice(i,1)
+  }
+  throw new Error('主岛沿海没有可用的出生点')
 }

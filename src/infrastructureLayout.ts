@@ -1,3 +1,4 @@
+import { planWrecks, wreckSizes } from './wreckLayout'
 import { docks, places, roads, routes, placeAt, reservedForConstruction, type Point, type Road } from './places'
 
 type WindFarm = { terminal: Point; turbines: Point[] }
@@ -158,6 +159,8 @@ for (const {poles,services,station,terminal} of windFeeders) {
 }
 for (const stop of busStops) reserve(...stop.platform,16)
 for (const pole of [...poleLines.flat(),...streetLights]) reserve(pole.x,pole.z,2.5)
+export const wrecks=planWrecks([...streetLights,...poleLines.flat()],busStops,windFeeders)
+for(const car of wrecks) reserve(car.x,car.z,Math.hypot(...wreckSizes[car.kind].slice(0,2))/2+.65)
 export function reservedForScenery(x:number,z:number,padding:number) {
   if (reservedForConstruction(x,z,padding)) return true
   const reach=padding+16

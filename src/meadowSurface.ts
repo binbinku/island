@@ -1,18 +1,5 @@
 import * as THREE from 'three'
-
-// Seamless value noise. Each octave closes on the same texture boundary.
-function noiseAt(u: number, v: number, cells: number, salt: number) {
-  const x = Math.floor(u * cells), z = Math.floor(v * cells)
-  function corner(dx: number, dz: number) {
-    let h = Math.imul((x + dx) % cells, 374761393) + Math.imul((z + dz) % cells, 668265263) + salt
-    h = Math.imul(h ^ (h >>> 13), 1274126177)
-    return ((h ^ (h >>> 16)) >>> 0) / 4294967296
-  }
-  const tx = THREE.MathUtils.smoothstep(u * cells - x, 0, 1)
-  const tz = THREE.MathUtils.smoothstep(v * cells - z, 0, 1)
-  return THREE.MathUtils.lerp(THREE.MathUtils.lerp(corner(0, 0), corner(1, 0), tx),
-    THREE.MathUtils.lerp(corner(0, 1), corner(1, 1), tx), tz)
-}
+import { tileNoise } from './materials'
 
 // Red stores matted grass blades, green stores soil grain and blue marks grit.
 function groundDetailTexture(random: () => number) {
@@ -73,9 +60,9 @@ export function createMeadowSurface(random: () => number) {
   for (let z = 0; z < side; z++) {
     for (let x = 0; x < side; x++) {
       const u = (x + 0.5) / side, v = (z + 0.5) / side, i = (x + z * side) * 2
-      data[i] = 255 * (0.58 * noiseAt(u, v, 7, 341) + 0.27 * noiseAt(u, v, 23, 711)
-        + 0.15 * noiseAt(u, v, 78, 912))
-      data[i + 1] = 255 * (0.65 * noiseAt(u, v, 5, 1230) + 0.35 * noiseAt(u, v, 17, 584))
+      data[i] = 255 * (0.58 * tileNoise(u, v, 7, 341) + 0.27 * tileNoise(u, v, 23, 711)
+        + 0.15 * tileNoise(u, v, 78, 912))
+      data[i + 1] = 255 * (0.65 * tileNoise(u, v, 5, 1230) + 0.35 * tileNoise(u, v, 17, 584))
     }
   }
   const patches = new THREE.DataTexture(data, side, side, THREE.RGFormat)

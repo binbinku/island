@@ -8,11 +8,19 @@
     <title>Island · 群岛自由探索</title>
   </head>
   <body>
-    <section id="front-menu" class="front" aria-labelledby="game-title">
+    <section id="unsupported-device" class="front" hidden aria-labelledby="device-title">
+      <div class="menu-content"><p class="menu-brand">Island</p><h2 id="device-title">暂不支持移动端</h2>
+        <p>请使用电脑打开游戏。</p>
+      </div>
+    </section>
+    <section id="front-menu" class="front" hidden aria-labelledby="game-title">
       <div class="menu-content">
         <h1 class="island-banner" id="game-title">Island</h1>
         <p class="menu-meta">群岛自由探索 <span>／</span> 6 × 6 km 主岛</p>
-        <button class="primary-action" id="start-game" autofocus>开始游戏 <span aria-hidden="true">↗</span></button>
+        <button class="primary-action" id="continue-game" hidden>继续游戏</button>
+        <button class="primary-action" id="start-game" autofocus>新游戏</button>
+        <button class="menu-action" id="front-load">读取存档</button>
+        <p id="front-status" class="save-status" role="status"></p>
       </div>
     </section>
     <section id="loading" class="front" hidden aria-labelledby="load-title">
@@ -23,6 +31,11 @@
     </section>
     <dialog id="pause-menu" aria-labelledby="pause-title"><p class="menu-brand">Island</p><h2 id="pause-title">暂停菜单</h2>
       <button class="primary-action" id="resume-game">继续游戏</button>
+      <div class="pause-save-actions">
+        <button class="menu-action" id="game-save">保存游戏</button>
+        <button class="menu-action" id="game-load">读取存档</button>
+      </div>
+      <p id="pause-save-status" class="save-status" role="status"></p>
       <button class="menu-action" data-spawn="car">生成越野车</button>
       <button class="menu-action" data-spawn="heli">生成直升机</button>
       <p id="spawn-status" role="status" hidden></p>
@@ -42,7 +55,17 @@
         <label><input type="checkbox" id="gtao-setting" checked>环境光遮蔽 GTAO</label>
       </div>
       <button class="menu-action" id="god-mode">开启上帝模式</button>
+      <label class="resource-debug-setting"><input id="resource-debug" type="checkbox" aria-controls="resource-labels">物资调试（50 m）</label>
       <button class="menu-action" id="back-menu">返回主菜单</button>
+    </dialog>
+    <dialog class="save-dialog" id="save-picker" aria-labelledby="save-title">
+      <header><h2 id="save-title">读取存档</h2><button type="button" id="close-saves">返回</button></header>
+      <div id="save-slots"></div>
+      <p class="save-status" id="picker-status" role="status"></p>
+    </dialog>
+    <dialog class="save-dialog" id="save-confirm" aria-labelledby="confirm-title" aria-describedby="confirm-message">
+      <h2 id="confirm-title"></h2><p id="confirm-message"></p>
+      <form method="dialog"><button value="cancel" autofocus>取消</button><button class="primary-action" value="accept">确认</button></form>
     </dialog>
     <main id="world" aria-label="温带、沙漠和雪地海岛三维场景"></main>
     <header class="identity">
@@ -58,10 +81,72 @@
     <div class="tools">
       <button id="pause-button" aria-haspopup="dialog"><kbd>Esc</kbd> 菜单</button>
       <button id="map-button" aria-haspopup="dialog"><kbd>G</kbd> 地图</button>
-      <div id="hints"><span id="walk-hints"></span></div>
-      <button id="toggle" aria-expanded="true" aria-controls="hints" title="收起操作提示" aria-label="收起操作提示"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m7 5 5 5-5 5"/></svg></button>
+      <button id="bag-button" aria-haspopup="dialog"><kbd>Tab</kbd> 背包</button>
+      <div id="hints" hidden><span id="walk-hints"></span></div>
+      <button id="toggle" aria-expanded="false" aria-controls="hints" title="展开操作提示" aria-label="展开操作提示"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m7 5 5 5-5 5"/></svg></button>
     </div>
     <div id="reticle" aria-hidden="true" hidden></div>
+    <div id="resource-labels" aria-hidden="true" hidden></div>
+    <div id="hud-home">
+      <div id="survival-hud">
+        <aside id="vitals" aria-label="生存状态"></aside>
+        <section id="belt-panel" aria-label="快捷栏">
+          <div class="belt-title"><h3>快捷栏</h3><span>1–6 选中 · 左键使用</span></div>
+          <div id="quick-slots" class="slot-grid"></div>
+        </section>
+      </div>
+    </div>
+    <dialog id="item-spawner" aria-labelledby="item-spawner-title">
+      <header>
+        <h2 id="item-spawner-title">刷物品</h2>
+        <button type="button" id="item-spawner-close" aria-label="关闭刷物品面板">关闭 <kbd>~</kbd></button>
+      </header>
+      <ul id="spawn-items" aria-label="可放入背包的物品"></ul>
+      <output id="item-spawn-result" role="status"></output>
+    </dialog>
+    <dialog id="backpack" aria-label="背包与制作">
+      <nav id="bag-tabs" role="tablist" aria-label="背包页面">
+        <button id="inventory-tab" role="tab" aria-controls="bag-panel" aria-selected="true">背包</button>
+        <button id="craft-tab" role="tab" aria-controls="bag-panel" aria-selected="false">制作</button>
+      </nav>
+      <button id="bag-close" aria-label="关闭背包">关闭 <kbd>Tab</kbd></button>
+      <figure id="bag-character" aria-label="当前角色与手持物">
+        <canvas id="avatar-preview" aria-label="穿亚麻短裤的角色全身预览"></canvas>
+      </figure>
+      <section id="bag-panel" role="tabpanel" aria-labelledby="inventory-tab">
+        <section id="craft-detail" aria-labelledby="recipe-name" hidden>
+          <img id="recipe-icon" alt="">
+          <div class="recipe-info">
+            <h3 id="recipe-name"></h3>
+            <p id="recipe-purpose"></p>
+            <div class="ingredients" aria-label="持有数量与所需材料"></div>
+          </div>
+          <div class="craft-action">
+            <button id="craft-item" type="button">制作</button>
+            <span id="craft-result" role="status"></span>
+          </div>
+        </section>
+        <div id="inventory-page">
+          <header class="bag-heading">
+            <h2 id="backpack-title">背包</h2>
+            <span id="bag-capacity" aria-label="已用格数"></span>
+          </header>
+          <div id="bag-slots" class="slot-grid" aria-label="背包物品"></div>
+        </div>
+        <aside id="craft-page" aria-labelledby="recipes-title" hidden>
+          <h3 id="recipes-title">配方</h3>
+          <div id="recipes"></div>
+        </aside>
+        <aside id="furnace-page" aria-labelledby="furnace-title" hidden>
+          <h3 id="furnace-title">熔炉</h3>
+          <div id="furnace-slots"></div>
+          <progress id="smelt-progress" max="4" value="0" aria-label="当前烧制进度"></progress>
+          <output id="furnace-status"></output>
+          <button id="furnace-toggle" type="button">点火</button>
+          <button id="furnace-stow" type="button">收起熔炉</button>
+        </aside>
+      </section>
+    </dialog>
     <dialog id="field-map" aria-labelledby="chart-title">
       <header class="map-header">
         <div><div class="eyebrow"><i></i> MOTU / FIELD MAP</div><h2 id="chart-title">全岛地图</h2></div>
@@ -94,6 +179,7 @@
       </footer>
     </dialog>
     <div id="travel-status" role="status" hidden></div>
+    <div id="game-save-status" role="status" hidden></div>
     <div id="ride-prompt" hidden></div>
     <div id="notice" role="status" hidden></div>
     <script type="module" src="/src/menu.ts"></script>

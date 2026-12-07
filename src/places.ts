@@ -29,13 +29,16 @@ function town(name: string, style: Architecture, x: number, z: number, interior:
     const h = (style === 'adobe' ? 3.8 : 4.5) + (index % 3) * 0.65
     buildings.push(building(style,x + 16,z + along,w,d,h,3,index === 2 ? interior : undefined))
     buildings.push(building(style,x - 17,z + along + 3,d,w,h - 0.4,1))
-    buildings.push(building(style,x - lane - 15,z + along - 2,w,d,h,1))
+    const court=style==='adobe' ? [2,9,5,-2][index] : style==='alpine' ? [0,4,-2,6][index] : 0
+    buildings.push(building(style,x-lane-15-court,z+along-2,w,d,h,1))
   }
   buildings.push(building(style,x-lane/2,z-48,11,10,4.1,2), building(style,x-lane/2,z+36,12,10,4.4))
   return {
     ...plot(x,z,198,200), name, kind:'town', entry:[x,z+entrySide*94], facing:entrySide > 0 ? 0 : Math.PI,
-    buildings, yards:[plot(x+9,z+12,15,19)],
-    streets:[road(8,[x,z+94],[x,z-94]),road(5,[x,z-82],[x-lane,z-82],[x-lane,z+78],[x,z+78])],
+    buildings, yards:[plot(x+9,z+12,15,19),style==='adobe' ? plot(x+17,z+32,25,15)
+      : style==='alpine' ? plot(x+14,z+34,20,19) : plot(x+24,z+33,27,15)],
+    streets:[road(8,[x,z+94],[x,z-94]),road(5,[x,z-82],[x-lane,z-82],
+      [x-lane-(style==='adobe'?7:0),z-18],[x-lane+(style==='alpine'?5:0),z+38],[x-lane,z+78],[x,z+78])],
   }
 }
 

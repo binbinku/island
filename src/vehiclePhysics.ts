@@ -4,6 +4,7 @@ import { scoutCar, scoutHelicopter } from './vehicleModels'
 import type { ObstacleGrid } from './obstacles'
 import { heightAt, inlandWaterAt, span } from './terrain'
 import { vehicleTerrain } from './vehicleTerrain'
+import { point, type VehicleSave } from './saveData'
 
 export type VehicleKind = 'car' | 'heli'
 export type Ride = ReturnType<Awaited<ReturnType<typeof createVehiclePhysics>>['add']>
@@ -76,8 +77,8 @@ function rotorcraft(world:R.World, body:R.RigidBody, model:ReturnType<typeof sco
     torque.z-=spin.z*4
     torque.y=(turn*1.25-spin.y)*3
     body.applyTorqueImpulse(torque.multiplyScalar(mass*dt),true)
-    model.rotor.rotation.y+=31*dt
-    model.tail.rotation.x+=44*dt
+    model.rotor.rotateY(31*dt)
+    model.tail.rotateX(44*dt)
   }
 }
 
@@ -86,7 +87,7 @@ export async function createVehiclePhysics(obstacles:ObstacleGrid, ground:(x:num
   const world=new R.World({x:0,y:-gravity,z:0})
   world.timestep=dt
   const refresh=vehicleTerrain(world,ground,obstacles)
-  function add(kind:VehicleKind, position:Vector3, yaw:number) {
+  function add(kind:VehicleKind, position:Vector3, yaw:number, saved?:VehicleSave) {
     const rotation=new Quaternion().setFromAxisAngle(up,yaw)
     const body=world.createRigidBody(R.RigidBodyDesc.dynamic().setTranslation(position.x,position.y,position.z)
       .setRotation(rotation).setLinearDamping(kind==='car'?.06:.08).setAngularDamping(.5).setCcdEnabled(true))
@@ -98,6 +99,17 @@ export async function createVehiclePhysics(obstacles:ObstacleGrid, ground:(x:num
     hull.name=name
     hull.position.copy(position)
     hull.quaternion.copy(rotation)
+    const parts = [hull, ...('wheels' in model ? model.wheels : [model.rotor, model.tail])]
+    const poses = parts.map(part => ({
+      part, previousPosition:part.position.clone(), position:part.position.clone(),
+      previousRotation:part.quaternion.clone(), rotation:part.quaternion.clone(),
+    }))
+    function present(alpha:number) {
+      for (const pose of poses) {
+        pose.part.position.lerpVectors(pose.previousPosition,pose.position,alpha)
+        pose.part.quaternion.slerpQuaternions(pose.previousRotation,pose.rotation,alpha)
+      }
+    }
     let forwardSpeed = 0
     const lights = { running: false, night: 0, braking: false, reversing: false }
     function setDriving(running: boolean, gas = 0, brake = false) {
@@ -110,7 +122,16 @@ export async function createVehiclePhysics(obstacles:ObstacleGrid, ground:(x:num
       model.updateLights(lights)
     }
     const ride={
-      kind,name,hull,yaw,speed:0,parking:position.clone(),
+      kind,name,hull,present,speed:0,parking:saved ? new Vector3().copy(saved.parking) : position.clone(),
+      get yaw() {
+        const heading = forward.set(0,0,-1).applyQuaternion(hull.quaternion)
+        return Math.atan2(-heading.x,-heading.z)
+      },
+      snapshot():VehicleSave {
+        const {x,y,z,w}=body.rotation()
+        return {kind,position:point(body.translation()),rotation:{x,y,z,w},velocity:point(body.linvel()),
+          spin:point(body.angvel()),parking:point(ride.parking),parkingYaw:yaw}
+      },
       setDriving,
       setNightLevel(level: number) {
         lights.night = level
@@ -124,7 +145,7 @@ export async function createVehiclePhysics(obstacles:ObstacleGrid, ground:(x:num
         if (car) car(gas,turn,brake,piloted,forwardSpeed)
         else if (heli && piloted) heli(gas,turn,Number(keys.has('Space'))-Number(keys.has('KeyQ')),hull.position.y-ground(hull.position.x,hull.position.z))
       },
-      sync() {
+      sync(snap = false) {
         const p=body.translation(), v=body.linvel()
         const outside=Math.max(Math.abs(p.x),Math.abs(p.z))>=halfMap
         const water=car && inlandWaterAt(p.x,p.z)
@@ -139,20 +160,32 @@ export async function createVehiclePhysics(obstacles:ObstacleGrid, ground:(x:num
         hull.quaternion.copy(body.rotation())
         const heading=forward.set(0,0,-1).applyQuaternion(hull.quaternion)
         forwardSpeed=heading.dot(v)
-        ride.yaw=Math.atan2(-heading.x,-heading.z)
         ride.speed=Math.hypot(v.x,v.z)
+        for (const pose of poses) {
+          pose.previousPosition.copy(snap ? pose.part.position : pose.position)
+          pose.previousRotation.copy(snap ? pose.part.quaternion : pose.rotation)
+          pose.position.copy(pose.part.position)
+          pose.rotation.copy(pose.part.quaternion)
+        }
       },
       verticalSpeed:()=>body.linvel().y,
       stop(at?:Vector3) {
         setDriving(false)
+        present(1)
         if (at) {
           body.setTranslation(at,true)
           body.setRotation(rotation,true)
         }
         body.setLinvel(zero,true)
         body.setAngvel(zero,true)
-        ride.sync()
+        ride.sync(true)
       },
+    }
+    if (saved) {
+      body.setRotation(saved.rotation,true)
+      body.setLinvel(saved.velocity,true)
+      body.setAngvel(saved.spin,true)
+      ride.sync(true)
     }
     return ride
   }
@@ -161,6 +194,8 @@ export async function createVehiclePhysics(obstacles:ObstacleGrid, ground:(x:num
   function advance(rides:ReturnType<typeof add>[], current:ReturnType<typeof add>|undefined, keys:ReadonlySet<string>, delta:number) {
     if (!rides.length) return
     accumulator+=delta
+    // Controllers and terrain queries start from the last completed physics tick.
+    if (accumulator>=dt) for (const ride of rides) ride.present(1)
     while (accumulator>=dt) {
       refresh(rides)
       for (const ride of rides) ride.control(ride===current?keys:neutral,ride===current)
@@ -168,6 +203,7 @@ export async function createVehiclePhysics(obstacles:ObstacleGrid, ground:(x:num
       for (const ride of rides) ride.sync()
       accumulator-=dt
     }
+    for (const ride of rides) ride.present(accumulator/dt)
   }
   return {add,advance}
 }

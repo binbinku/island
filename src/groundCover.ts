@@ -12,6 +12,18 @@ type Band = typeof close
 type Tile = { x: number; z: number; meshes: Map<number,THREE.InstancedMesh> }
 type Pending = { tile: Tile; x: number; z: number; distance: number }
 
+function coverVertexShader(source: string, band: Band) {
+  return 'uniform vec3 meadowEye;\n' + source.replace('#include <begin_vertex>', `
+    #include <begin_vertex>
+    vec3 root = (modelMatrix * instanceMatrix[3]).xyz;
+    float range = distance(meadowEye, root);
+    float size = 1.0 - smoothstep(${band.fadeStart}.0, ${band.end}.0, range);
+    ${band === distant ? 'size *= smoothstep(5.0, 17.0, range);' : ''}
+    transformed *= size;
+    transformed.y -= (1.0-size)*0.09;
+  `)
+}
+
 function coverMaterial(eye: THREE.Vector3, band: Band, atlas?: THREE.Texture, stone = false) {
   const material = new THREE.MeshStandardMaterial({ roughness: 1, vertexColors: !atlas && !stone,
     side: stone ? THREE.FrontSide : THREE.DoubleSide, map: atlas ?? null, alphaTest: atlas ? 0.15 : 0,
@@ -19,15 +31,7 @@ function coverMaterial(eye: THREE.Vector3, band: Band, atlas?: THREE.Texture, st
   material.customProgramCacheKey = () => atlas ? 'meadow-stand' : stone ? 'meadow-pebble' : 'meadow-plant'
   material.onBeforeCompile = shader => {
     shader.uniforms.meadowEye = {value:eye}
-    shader.vertexShader = 'uniform vec3 meadowEye;\n' + shader.vertexShader.replace('#include <begin_vertex>', `
-      #include <begin_vertex>
-      vec3 root = (modelMatrix * instanceMatrix[3]).xyz;
-      float range = distance(meadowEye, root);
-      float size = 1.0 - smoothstep(${band.fadeStart}.0, ${band.end}.0, range);
-      ${atlas ? 'size *= smoothstep(5.0, 17.0, range);' : ''}
-      transformed *= size;
-      transformed.y -= (1.0-size)*0.09;
-    `)
+    shader.vertexShader = coverVertexShader(shader.vertexShader,band)
     if (atlas) {
       shader.vertexShader = 'attribute float swatch;\n' + shader.vertexShader.replace('#include <uv_vertex>',
         '#include <uv_vertex>\n'+swatchUv)
@@ -46,7 +50,8 @@ function coverMaterial(eye: THREE.Vector3, band: Band, atlas?: THREE.Texture, st
 function plantStyle(x: number, z: number, straw: number, growth: number, random: () => number, stand: boolean) {
   const bloom = grain(x+317,z-725,0.069) + 0.26*grain(x-95,z+18,0.19)
   const flowering = smooth(-0.18,0.34,bloom)*growth
-  if (random() < (stand ? 0.04+0.83*flowering : 0.018+0.36*flowering)) {
+  const flowerChance = (stand ? 0.04+0.83*flowering : 0.018+0.36*flowering) / 3
+  if (random() < flowerChance) {
     const variety = grain(x-127,z+836,0.047) + 0.36*(straw-0.5) + (random()-0.5)*0.19
     if (variety < -0.13) return plantIndex.sage
     return variety > 0.13 ? plantIndex.buttercup : plantIndex.daisy
@@ -62,6 +67,11 @@ export function createGroundCover(surface: MeadowSurface, biomeAt: (x: number, z
   pebble.name = 'pebble'
   const leafMaterial = coverMaterial(eye,close), stoneMaterial = coverMaterial(eye,close,undefined,true)
   const standMaterial = coverMaterial(eye,distant,meadowAtlas(plants))
+  const nearDepth = new THREE.MeshDepthMaterial()
+  nearDepth.onBeforeCompile = shader => {
+    shader.uniforms.meadowEye = {value:eye}
+    shader.vertexShader = coverVertexShader(shader.vertexShader,close)
+  }
   const patch = new THREE.Vector2(), tint = new THREE.Color(), transform = new THREE.Object3D()
   const up = new THREE.Vector3(0,1,0), normal = new THREE.Vector3()
   const shale = new THREE.Color('#696354'), ochre = new THREE.Color('#a69779')
@@ -106,6 +116,10 @@ export function createGroundCover(surface: MeadowSurface, biomeAt: (x: number, z
     const mesh = new THREE.InstancedMesh(geometry,material,capacity)
     mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
     mesh.receiveShadow = true
+    if (material !== standMaterial) {
+      mesh.castShadow = true
+      mesh.customDepthMaterial = nearDepth
+    }
     mesh.boundingSphere = new THREE.Sphere()
     mesh.count = 0
     mesh.visible = false

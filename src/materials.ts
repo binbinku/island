@@ -1,6 +1,20 @@
 import * as THREE from 'three'
 import { ImprovedNoise } from 'three/addons/math/ImprovedNoise.js'
 
+// Seamless value noise. Each octave closes on the same texture boundary.
+export function tileNoise(u: number, v: number, cells: number, salt: number) {
+  const x = Math.floor(u * cells), z = Math.floor(v * cells)
+  function corner(dx: number, dz: number) {
+    let h = Math.imul((x + dx) % cells, 374761393) + Math.imul((z + dz) % cells, 668265263) + salt
+    h = Math.imul(h ^ (h >>> 13), 1274126177)
+    return ((h ^ (h >>> 16)) >>> 0) / 4294967296
+  }
+  const tx = THREE.MathUtils.smoothstep(u * cells - x, 0, 1)
+  const tz = THREE.MathUtils.smoothstep(v * cells - z, 0, 1)
+  return THREE.MathUtils.lerp(THREE.MathUtils.lerp(corner(0, 0), corner(1, 0), tx),
+    THREE.MathUtils.lerp(corner(0, 1), corner(1, 1), tx), tz)
+}
+
 export function mineralMaps(repeats: number) {
   const side = 256, noise = new ImprovedNoise()
   const relief = new Float32Array(side ** 2)

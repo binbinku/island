@@ -1,8 +1,9 @@
 import * as THREE from 'three'
 import { Sky } from 'three/addons/objects/Sky.js'
+import { SunLight } from 'three/addons/lights/SunLight.js'
 import type { Water } from 'three/addons/objects/Water.js'
 import { createCloudLayer } from './clouds'
-import { span } from './terrain'
+import { heightAt, span } from './terrain'
 import { createIslandFog } from './visibility'
 
 export const initialMinutes = 12 * 60
@@ -43,14 +44,12 @@ export function createDaylight(scene: THREE.Scene, renderer: THREE.WebGLRenderer
   clouds.uniforms.haze.value = fog.color
 
   const ambient = new THREE.HemisphereLight(0xc5e6ff, 0xb7aa7f)
-  const sun = new THREE.DirectionalLight()
+  const sun = new SunLight()
   sun.castShadow = true
   sun.shadow.mapSize.set(2048, 2048)
-  const extent = span * 0.71
-  Object.assign(sun.shadow.camera, { left: -extent, right: extent, top: extent, bottom: -extent, near: 1, far: span * 2 })
-  sun.shadow.camera.updateProjectionMatrix()
-  sun.shadow.bias = -0.000035
-  sun.shadow.normalBias = 0.25
+  sun.shadow.camera.far = span * 2
+  sun.shadow.bias = -0.00002
+  sun.shadow.normalBias = 0.018
   scene.add(ambient, sun)
 
   const direction = new THREE.Vector3()
@@ -65,9 +64,10 @@ export function createDaylight(scene: THREE.Scene, renderer: THREE.WebGLRenderer
     const daylight = THREE.MathUtils.smoothstep(direction.y, -0.14, 0.28)
     const highSun = THREE.MathUtils.smoothstep(direction.y, 0, 0.5)
 
-    sun.position.copy(direction).multiplyScalar(span)
+    sun.position.copy(direction)
     sun.color.copy(lowSun).lerp(daySun, highSun)
     sun.intensity = 2.45 * direct
+    sun.shadow.intensity = direct
     ambient.intensity = THREE.MathUtils.lerp(0.065, 0.78, daylight)
     ambient.color.setHex(0x819dc6).lerp(new THREE.Color(0xc5e6ff), daylight)
     fog.color.copy(lowHaze).lerp(dayHaze, highSun).lerp(nightHaze, 1 - daylight)
@@ -83,6 +83,15 @@ export function createDaylight(scene: THREE.Scene, renderer: THREE.WebGLRenderer
     capture.update(renderer, skyScene)
     renderer.shadowMap.needsUpdate = true
   }
+  function updatePlayShadows(camera: THREE.PerspectiveCamera) {
+    if (sun.intensity === 0) return
+    // Keep the first cascade close enough to resolve grass and feet. From the
+    // air, expand both cascades so the terrain below stays in shadow range.
+    const p = camera.position
+    const altitude = p.y - Math.max(0, heightAt(p.x,p.z))
+    sun.shadow.camera.far = THREE.MathUtils.clamp(altitude * 2.5, 128, camera.far)
+    renderer.shadowMap.needsUpdate = true
+  }
   setTime(initialMinutes)
-  return { setTime, fog, prepareFogMaterials, advanceClouds: clouds.advance }
+  return { setTime, fog, prepareFogMaterials, advanceClouds: clouds.advance, updatePlayShadows }
 }

@@ -5,13 +5,19 @@ import { sampleBiome } from './biomes'
 import { cactus, dryShrub, fir, oasisPalm, shrubClump, woodlandTree, type Shrub, type WoodlandTree } from './biomeFlora'
 import { lakes, basinAt, basinRadius } from './landforms'
 import { channelAt } from './river'
-import { mineralMaps } from './materials'
+import { mineralGeometry, mineralMaterials } from './mineralModel'
 import { ObstacleGrid } from './obstacles'
+import { places } from './places'
 import { reservedForScenery } from './infrastructureLayout'
 import type { Outcrops } from './outcrops'
 import { snowGeometry, snowMaterial } from './snowCover'
 
-type Placement = { east: number; height: number; north: number; yaw: number; size: number; tint: number; heightFactor?: number; color?: THREE.Color; snow?: number }
+import { HarvestWorld, type ResourceKind, type ResourceNode } from './harvesting'
+import { fallenBranch, looseStone } from './resourceScenery'
+import { placeBeachMinerals, placeInlandMinerals } from './mineralSites'
+import type { GroundSpot } from './coastalSpawn'
+
+type Placement = { east: number; height: number; north: number; yaw: number; size: number; tint: number; heightFactor?: number; color?: THREE.Color; snow?: number; resource?: ResourceNode }
 
 function broadleafCrown() {
   const random = seeded(6344)
@@ -65,7 +71,12 @@ function canopyMaterial(lightLeaves = false) {
   return new THREE.MeshStandardMaterial({ map: texture, bumpMap: texture, bumpScale: 0.16, vertexColors: true, roughness: 0.92 })
 }
 
-export function vegetation(outcrops: Outcrops) {
+export function vegetation(outcrops: Outcrops, invalidateShadows:()=>void) {
+  const obstacles=new ObstacleGrid()
+  const resources=new HarvestWorld(obstacles,invalidateShadows)
+  function register(p:Placement,kind:ResourceKind,radius:number,height:number) {
+    p.resource=resources.add(kind,p.east,p.north,p.height,radius*p.size,height*p.size*(p.heightFactor ?? 1))
+  }
   const group = new THREE.Group()
   const random = seeded(81224)
   const growth = seeded(20816)
@@ -82,7 +93,7 @@ export function vegetation(outcrops: Outcrops) {
     item.heightFactor = 0.83 + 0.35 * growth()
     stand.push(item)
   }
-  const grayRock = new THREE.Color('#918978'), sandstone = new THREE.Color('#bb825e'), granite = new THREE.Color('#87939c')
+  const grayRock = new THREE.Color('#e6e3dd'), sandstone = new THREE.Color('#e9cfb5'), granite = new THREE.Color('#dce1e3')
   for (let attempt = 0; attempt < 54000; attempt++) {
     const east = (random() - 0.5) * span, north = (random() - 0.5) * span
     const height = heightAt(east, north), grade = slopeAt(east, north)
@@ -171,23 +182,60 @@ export function vegetation(outcrops: Outcrops) {
     }
     items.length = kept
   }
+  // Planted courtyards and village verges are inside the natural-vegetation exclusion.
+  for(const town of places.filter(p=>p.kind==='town')) {
+    const style=town.buildings[0].style
+    const canopy=style==='alpine'?snowyFirs:style==='adobe'?mixedTrees.acacia:mixedTrees.birch
+    const hedge=style==='alpine'?understory.juniper:style==='adobe'?shrubs:understory.hazel
+    for(const [i,[u,v]] of [[7,76],[-8,49],[7,-47],[-8,-8],[-31,22],[-37,-65],[34,40],[30,-77],[-74,71]].entries()) {
+      const east=town.x+u,north=town.z+v
+      canopy.push({east,north,height:heightAt(east,north)-.10,size:.68+(i%3)*.11,yaw:i*1.9,tint:.92,snow:style==='alpine'?.87:0})
+      for(let j=0;j<3;j++) {
+        const x=east+(j-1)*1.14,z=north+.65*Math.sin(j+i)
+        hedge.push({east:x,north:z,height:heightAt(x,z)-.08,size:.51+.08*(j%2),yaw:j*2.1,tint:.89,snow:style==='alpine'?.79:0})
+      }
+    }
+  }
   for (const rock of rocks) {
     const biome = sampleBiome(rock.east, rock.north, heightAt(rock.east, rock.north))
     rock.color = grayRock.clone().multiplyScalar(biome.temperate)
       .add(sandstone.clone().multiplyScalar(biome.desert)).add(granite.clone().multiplyScalar(biome.snow))
   }
+  for (const [stand,radius,height] of [
+    [mixedTrees.birch,.22,10.8],[mixedTrees.pine,.36,12.2],[mixedTrees.acacia,.34,7],
+    [conifers,.38,9],[snowyFirs,.38,9],[trees,.39,8],[palms,.30,7],
+  ] as const) for (const tree of stand) register(tree,'tree',radius,height)
+  for (const plant of cacti) obstacles.add(plant.east,plant.north,.67*plant.size,3.2*plant.size)
+  const minerals=seeded(35097), stone:Placement[]=[], ore:Placement[]=[]
+  for (const rock of rocks) {
+    const metal=minerals()<.28
+    if (metal) {
+      rock.color=undefined
+      rock.snow=(rock.snow ?? 0)*.48
+    }
+    register(rock,metal?'ore':'boulder',1.8,1.8)
+    const deposits=metal ? ore : stone
+    deposits.push(rock)
+  }
   const coated = new Map<THREE.MeshStandardMaterial,THREE.MeshStandardMaterial>()
-  function instances(geometry: THREE.BufferGeometry, material: THREE.MeshStandardMaterial, items: Placement[], center: THREE.Vector3, snow?: Float32Array<ArrayBuffer>) {
+  function instances(geometry: THREE.BufferGeometry, material: THREE.MeshStandardMaterial, items: Placement[], center: THREE.Vector3, near:boolean, snow?: Float32Array<ArrayBuffer>) {
     if (snow) {
       geometry = snowGeometry(geometry,snow)
       if (!coated.has(material)) coated.set(material,snowMaterial(material))
       material = coated.get(material)!
     }
     const mesh = new THREE.InstancedMesh(geometry, material, items.length)
-    const transform = new THREE.Object3D(), tint = new THREE.Color()
+    const transform = new THREE.Object3D(), tint = new THREE.Color(), normal=new THREE.Vector3()
     items.forEach((item, index) => {
       transform.position.set(item.east, item.height, item.north).sub(center)
-      transform.rotation.y = item.yaw
+      transform.rotation.set(0,item.yaw,0)
+      if (item.resource?.kind==='pebble' || item.resource?.kind==='branch') {
+        const {east:x,north:z}=item
+        normal.set(heightAt(x-.5,z)-heightAt(x+.5,z),1,heightAt(x,z-.5)-heightAt(x,z+.5)).normalize()
+        transform.quaternion.setFromUnitVectors(THREE.Object3D.DEFAULT_UP,normal)
+        transform.rotateY(item.yaw)
+      }
+      item.resource?.parts.push({mesh,index,near})
       transform.scale.set(item.size, item.size * (item.heightFactor ?? 1), item.size)
       transform.updateMatrix()
       mesh.setMatrixAt(index, transform.matrix)
@@ -195,6 +243,7 @@ export function vegetation(outcrops: Outcrops) {
       if (item.color) tint.copy(item.color)
       mesh.setColorAt(index, tint.multiplyScalar(item.tint))
     })
+    mesh.computeBoundingSphere()
     mesh.castShadow = mesh.receiveShadow = true
     return mesh
   }
@@ -212,12 +261,12 @@ export function vegetation(outcrops: Outcrops) {
       const north = (Math.floor(key / 8) + 0.5) * tileSize - span / 2
       const center = new THREE.Vector3(east, heightAt(east, north), north)
       const snow = placements.some(p => p.snow) ? Float32Array.from(placements,p=>p.snow ?? 0) : undefined
-      const near = instances(geometry, material, placements, center, snow)
+      const near = instances(geometry, material, placements, center, true, snow)
       if (distant) {
         const lod = new THREE.LOD()
         lod.position.copy(center)
         lod.addLevel(near, 0)
-        lod.addLevel(instances(distant, distantMaterial, placements, center, snow), groundShrub ? 730 : 1000, 0.1)
+        lod.addLevel(instances(distant, distantMaterial, placements, center, false, snow), groundShrub ? 730 : 1000, 0.1)
         if (groundShrub) lod.addLevel(new THREE.Object3D(), 1800, 0.12)
         group.add(lod)
       } else {
@@ -248,24 +297,97 @@ export function vegetation(outcrops: Outcrops) {
     new THREE.MeshStandardMaterial({ color: 0x405a2c, roughness: 0.94 }))
   batch(new THREE.CylinderGeometry(0.2, 0.39, 4.8, 5).translate(0, 2.4, 0),
     new THREE.MeshStandardMaterial({ color: 0x635840 }), trees)
-  const boulder = new THREE.IcosahedronGeometry(1, 1)
-  const points = boulder.attributes.position
-  for (let index = 0; index < points.count; index++) {
-    const east = points.getX(index), up = points.getY(index), north = points.getZ(index)
-    const shape = 1 + 0.22 * Math.sin(east*7 + up*9 + north*4)
-    points.setXYZ(index, east*shape*1.8, up*shape*1.05, north*shape*1.35)
+  const boulder=mineralGeometry(false), metalRock=mineralGeometry(true)
+  const {rockMaterial,oreMaterial}=mineralMaterials()
+  batch(boulder,rockMaterial,stone)
+  batch(metalRock,oreMaterial,ore)
+  function populateBeach(spawn:THREE.Vector3, starters:GroundSpot[], yaw:number) {
+    const random=seeded(38924)
+    const branches:Placement[]=[], pebbles:Placement[]=[]
+    const scatter=(east:number,north:number,size:number):Placement=>({
+      east,north,height:heightAt(east,north),size,yaw:random()*Math.PI*2,tint:.87+.23*random(),
+    })
+    function fragment(x:number,z:number,wood:boolean) {
+      const p=scatter(x,z,1.25+.45*random())
+      register(p,wood?'branch':'pebble',wood ? .45 : .28,.16)
+      const fragments=wood ? branches : pebbles
+      fragments.push(p)
+    }
+    function available(x:number,z:number,r:number) {
+      const y=heightAt(x,z)
+      return y>.5 && slopeAt(x,z)<.58 && !inlandWaterAt(x,z,y) && !reservedForScenery(x,z,r) &&
+        !outcrops.reserved(x,z,r) && !obstacles.blocked(x,z,r)
+    }
+    // Give each 30 m patch of open land a stick and a stone. Jitter their
+    // positions in opposite halves so the pair is spread along the walk.
+    const patch=30
+    for (let west=-span/2;west<span/2;west+=patch) {
+      for (let north=-span/2;north<span/2;north+=patch) {
+        const woodFirst=random()<.5, splitX=random()<.5
+        for (let half=0;half<2;half++) {
+          for (let attempt=0;attempt<2;attempt++) {
+            const along=(half+.12+.76*random())*.5, across=.07+.86*random()
+            const x=west+patch*(splitX?along:across), z=north+patch*(splitX?across:along)
+            if (!available(x,z,.65)) continue
+            if (Math.abs(x-spawn.x)<40 && Math.abs(z-spawn.z)<40 &&
+                starters.some(p=>(p.x-x)**2+(p.z-z)**2<2.25)) continue
+            fragment(x,z,(half===0)===woodFirst)
+            break
+          }
+        }
+      }
+    }
+    starters.forEach(({x,z},i)=>fragment(x,z,i%2===0))
+    const groundMaterial=new THREE.MeshStandardMaterial({vertexColors:true,roughness:1})
+    batch(fallenBranch(),groundMaterial,branches)
+    batch(looseStone(),groundMaterial,pebbles)
+
+    // These original coastal nodes are addressed by position in existing saves.
+    for (const kind of ['tree','boulder','ore'] as const) {
+      const existing=kind==='tree' ? [...trees,...conifers,...snowyFirs,...palms,...Object.values(mixedTrees).flat()] : kind==='ore'?ore:stone
+      if (existing.some(p=>Math.hypot(p.east-spawn.x,p.north-spawn.z)<65 && heightAt(p.east,p.north)>1)) continue
+      for (let i=0;i<480;i++) {
+        const angle=random()*Math.PI*2,d=18+random()*48
+        const x=spawn.x+Math.cos(angle)*d,z=spawn.z+Math.sin(angle)*d
+        if (!available(x,z,3) || starters.some(p=>Math.hypot(p.x-x,p.z-z)<3)) continue
+        const p=scatter(x,z,.8+.35*random())
+        p.height-=.15
+        if (kind==='tree') {
+          const biome=sampleBiome(x,z,p.height)
+          const species=biome.snow>.5?'pine':biome.desert>.5?'acacia':'birch'
+          register(p,kind,species==='birch' ? .22 : .36,9)
+          batch(woodlandTree(species),leafDetail,[p],woodlandTree(species,true),foliageMaterial)
+        } else {
+          register(p,kind,1.8,1.8)
+          batch(kind==='ore'?metalRock:boulder,kind==='ore'?oreMaterial:rockMaterial,[p])
+        }
+        break
+      }
+    }
+
+    const deposits:{boulder:Placement[];ore:Placement[]}={boulder:[],ore:[]}
+    const nearby:ResourceNode[]=[], sample=new THREE.Vector3()
+    const sites={
+      clear(x:number,z:number) {
+        if (!available(x,z,3.6)) return false
+        resources.nearby(sample.set(x,heightAt(x,z),z),4,nearby)
+        return nearby.length===0
+      },
+      place(kind:'boulder'|'ore',east:number,north:number) {
+        const variation=seeded(Math.round(east*9311+north*17431))
+        const height=heightAt(east,north), snow=sampleBiome(east,north,height).snow
+        const rock:Placement={east,north,height:height-.08,size:1.4+.28*variation(),yaw:variation()*2*Math.PI,
+          tint:.9+.15*variation(),snow:snow*(kind==='ore'?.48:.85)}
+        if (kind==='boulder') rock.color=granite
+        register(rock,kind,1.8,1.8)
+        deposits[kind].push(rock)
+      }
+    }
+    const facing=placeBeachMinerals(spawn,yaw,starters,obstacles,outcrops.surfaces,sites)
+    placeInlandMinerals(spawn,sites)
+    batch(boulder,rockMaterial,deposits.boulder)
+    batch(metalRock,oreMaterial,deposits.ore)
+    return facing
   }
-  boulder.computeVertexNormals()
-  batch(boulder,new THREE.MeshStandardMaterial({ roughness: 1, ...mineralMaps(1) }), rocks)
-  const obstacles = new ObstacleGrid()
-  for (const [species, radius] of [['birch', 0.22], ['pine', 0.36], ['acacia', 0.34]] as const) {
-    for (const tree of mixedTrees[species]) obstacles.add(tree.east, tree.north, radius * tree.size, 8 * tree.size)
-  }
-  for (const plants of [conifers, snowyFirs, cacti]) {
-    for (const plant of plants) obstacles.add(plant.east, plant.north, (plants === cacti ? 0.67 : 0.38) * plant.size, (plants === cacti ? 3.2 : 9) * plant.size)
-  }
-  for (const tree of trees) obstacles.add(tree.east, tree.north, 0.39 * tree.size, 8 * tree.size)
-  for (const palm of palms) obstacles.add(palm.east, palm.north, 0.30 * palm.size, 7 * palm.size)
-  for (const rock of rocks) obstacles.add(rock.east, rock.north, 1.8 * rock.size, 1.05 * rock.size)
-  return { group, obstacles }
+  return { group, obstacles, resources, populateBeach }
 }

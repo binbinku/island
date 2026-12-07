@@ -2,7 +2,7 @@ import * as THREE from 'three'
 import { seeded } from './terrain'
 import type { ObstacleGrid } from './obstacles'
 
-export type Finish = 'mineral' | 'metal' | 'wood'
+export type Finish = 'mineral' | 'metal' | 'wood' | 'glass' | 'brick'
 export type Shape = 'box' | 'gable' | 'saw' | 'vault' | 'stack' | 'tube' | 'blade' | 'cooling'
 type Part = { matrix: THREE.Matrix4; color: THREE.Color }
 
@@ -45,6 +45,15 @@ function weathered(finish: Finish) {
         diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.23,.094,.043),rust);
         float phase=(builtWorld.x+builtWorld.z)*29.0;
         diffuseColor.rgb *= 1.0+.045*cos(phase)*(1.0-smoothstep(.6,3.0,fwidth(phase)));` : ''}
+      ${finish === 'brick' ? `
+        vec2 courses=vec2((builtWorld.x+builtWorld.z)*2.85,builtWorld.y*7.0);
+        courses.x+=mod(floor(courses.y),2.0)*.5;
+        vec2 edge=min(fract(courses),1.0-fract(courses));
+        vec2 aa=clamp(fwidth(courses),.008,.32);
+        vec2 mortar=1.0-smoothstep(vec2(.02,.04)-aa,vec2(.02,.04)+aa,edge);
+        float detail=1.0-smoothstep(.22,.9,max(aa.x,aa.y));
+        diffuseColor.rgb*=.84+.20*wornHash(floor(courses));
+        diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.34,.30,.245),max(mortar.x,mortar.y)*detail*.65);` : ''}
       ${finish === 'wood' ? `
         float board=builtWorld.y*4.8;
         float seam=1.0-smoothstep(.0,.065+fwidth(board),abs(fract(board+.5)-.5));
@@ -55,7 +64,7 @@ function weathered(finish: Finish) {
 }
 
 
-const materials = { mineral:weathered('mineral'), wood:weathered('wood'), metal:weathered('metal') }
+const materials = { brick:weathered('brick'), glass:new THREE.MeshStandardMaterial({color:0xd3e4dc,transparent:true,opacity:.29,depthWrite:false,roughness:.28,metalness:.16}), mineral:weathered('mineral'), wood:weathered('wood'), metal:weathered('metal') }
 
 export class SiteMeshes {
   readonly solids: THREE.Mesh[] = []
@@ -117,7 +126,7 @@ export class SiteMeshes {
     for (const {shape, finish, parts} of this.batches.values()) {
       const mesh = new THREE.InstancedMesh(shapes[shape],materials[finish],parts.length)
       parts.forEach((part,i) => {mesh.setMatrixAt(i,part.matrix); mesh.setColorAt(i,part.color)})
-      mesh.receiveShadow = mesh.castShadow = true
+      mesh.receiveShadow = true; mesh.castShadow = finish!=='glass'
       mesh.computeBoundingSphere()
       this.solids.push(mesh)
     }

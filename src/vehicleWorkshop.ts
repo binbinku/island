@@ -125,6 +125,7 @@ export function workshop() {
         const part=new T.Mesh(merged,mat)
         part.name=mat.name
         part.receiveShadow=true
+        part.castShadow=!mat.transparent
         group.add(part)
       }
     }

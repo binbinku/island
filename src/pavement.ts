@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { apron, docks, dockApronLength, footprint, places, roads, routes, runway, type Plot, type Point } from './places'
-import { busStops, roadside } from './infrastructureLayout'
+import { wreckSizes } from './wreckLayout'
+import { busStops, roadside, wrecks } from './infrastructureLayout'
 import { heightAt, seeded, span, step } from './terrain'
 
 function wornSurface() {
@@ -142,7 +143,20 @@ export function createPavement() {
   }
   for (const site of places) {
     for (const yard of site.yards) pave(corners(yard), yard === runway ? '#565d5e' : yard === apron ? '#95958a' : '#a8a08e',2)
-    for (const b of site.buildings) if (b.interior) pave(corners(footprint(b)),'#897f70',3)
+    if(site.kind==='town') {
+      const style=site.buildings[0].style
+      // Paving joints and dropped kerbs follow the terrain triangles.
+      for(const side of [-1,1]) {
+        const x=site.x+side*5.22
+        for(let i=0;i<69;i++) {
+          const z=site.z-77+i*2.24
+          const tone=style==='adobe' ? (i%4?'#bda680':'#b59e7a') : style==='alpine' ? '#9f9e95' : (i%3?'#aba899':'#a3a194')
+          pave(corners({x,z,width:2.36,depth:2.21}),tone,3)
+          if(i%12>3)pave(corners({x:site.x+side*4.07,z,width:.18,depth:2.19}),'#c2bcaa',4)
+        }
+      }
+    }
+    for (const b of site.buildings) pave(corners(footprint(b)),'#897f70',3)
   }
   for (const stop of busStops) {
     const p=(along:number,offset:number) => roadside(stop,along,stop.shoulder+offset)
@@ -176,5 +190,30 @@ export function createPavement() {
     mesh.renderOrder = index+1
     group.add(mesh)
   })
+  // Broad contact shade stays attached to the car even outside the sunlight shadow frustum.
+  const contactPositions:number[]=[],contactColors:number[]=[],contactIndices:number[]=[]
+  for(const {x,z,yaw,kind} of wrecks) {
+    const [w,d]=wreckSizes[kind], cs=Math.cos(yaw), sn=Math.sin(yaw), sides=20
+    const start=contactPositions.length/3
+    for(const [scale,alpha] of [[.04,.38],[.66,.32],[1,.16],[1.25,0]]) {
+      for(let j=0;j<sides;j++) {
+        const a=j*Math.PI*2/sides,u=Math.cos(a)*w*.53*scale,v=Math.sin(a)*d*.52*scale
+        const px=x+cs*u+sn*v,pz=z-sn*u+cs*v
+        contactPositions.push(px,heightAt(px,pz)+.024,pz);contactColors.push(.075,.069,.054,alpha)
+      }
+    }
+    for(let j=1;j<sides-1;j++)contactIndices.push(start,start+j+1,start+j)
+    for(let ring=0;ring<3;ring++)for(let j=0;j<sides;j++) {
+      const i=start+ring*sides+j,next=start+ring*sides+(j+1)%sides
+      contactIndices.push(i,next,i+sides,next,next+sides,i+sides)
+    }
+  }
+  const contact=new THREE.BufferGeometry()
+  contact.setAttribute('position',new THREE.Float32BufferAttribute(contactPositions,3))
+  contact.setAttribute('color',new THREE.Float32BufferAttribute(contactColors,4))
+  contact.setIndex(contactIndices)
+  const shadow=new THREE.Mesh(contact,new THREE.MeshBasicMaterial({vertexColors:true,transparent:true,depthWrite:false,
+    polygonOffset:true,polygonOffsetFactor:-5,polygonOffsetUnits:-13}))
+  shadow.renderOrder=7;group.add(shadow)
   return group
 }

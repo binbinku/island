@@ -12,6 +12,8 @@ export function vehicleTerrain(world: R.World, ground: (x:number,z:number)=>numb
   const solids = new Map<Obstacle,R.Collider>()
   const centers: {x:number; z:number}[] = []
 
+  let revision = -1
+
   function terrainTile(col:number,row:number) {
     const x = col * tileWidth, z = row * tileWidth
     const heights = new Float32Array((cells+1)**2)
@@ -28,12 +30,13 @@ export function vehicleTerrain(world: R.World, ground: (x:number,z:number)=>numb
       : R.ColliderDesc.cuboid(o.halfWidth,halfHeight,o.halfDepth)
     const angle = Math.atan2(o.sin,o.cos)/2
     return world.createCollider(shape.setRotation({x:0,y:Math.sin(angle),z:0,w:Math.cos(angle)})
-      .setTranslation(o.east,heightAt(o.east,o.north)+halfHeight,o.north))
+      .setTranslation(o.east,(o.base ?? heightAt(o.east,o.north))+halfHeight,o.north))
   }
 
   return function refresh(rides: readonly {hull:{position:Vector3}}[]) {
-    if (centers.length===rides.length && rides.every(({hull:{position:p}},i)=>
+    if (revision===obstacles.revision && centers.length===rides.length && rides.every(({hull:{position:p}},i)=>
       Math.floor(p.x/tileWidth)===centers[i].x && Math.floor(p.z/tileWidth)===centers[i].z)) return
+    revision=obstacles.revision
     const needed = new Set<string>(), nearby = new Set<Obstacle>()
     centers.length = 0
     for (const {hull:{position:p}} of rides) {

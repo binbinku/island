@@ -5,6 +5,8 @@ import { busStops, dockFeeders, gridLines, poleLines, roadside, streetLights, to
 import type { ObstacleGrid } from './obstacles'
 import { dockPoint, routes, type Point } from './places'
 import { heightAt } from './terrain'
+import { siteKit } from './siteKit'
+import { sampleBiome, dominantBiome } from './biomes'
 import { createStreetLighting, type StreetLamp } from './streetLighting'
 
 const girder='#677774', feet='#a3a194', enamel='#67857d', timber='#806c56'
@@ -284,6 +286,15 @@ export function createInfrastructure(obstacles:ObstacleGrid) {
       batch.part('box','metal',enamel,px,(y+3.05+foot-0.2)/2,pz,0.14,y+3.05-foot+0.2,0.14,stop.yaw)
       obstacles.add(px,pz,0.11,3.05)
     }
+    const climate=dominantBiome(sampleBiome(x,z,y))
+    if(climate==='snow') {
+      box('#dce4dd',0,3.25,.20,7.42,.15,3.24)
+      box('#86958b',-3.05,1.58,.23,.10,2.46,1.97,true)
+    } else if(climate==='desert') {
+      for(let j=0;j<9;j++)box(j%2?'#b19065':'#ad8661',(j-4)*.76,2.85,-1.63,.67,.10,.92)
+    } else {
+      for(let j=0;j<5;j++)box('#819080',-3.0,1.0+j*.27,.42,.12,.16,1.7)
+    }
     box(enamel,0,3.12,0.14,7.3,0.19,3.1)
     box('#48675e',0,2.94,-1.36,7.3,0.33,0.15)
     box('#9ea89b',-1.55,1.7,1.17,2.8,1.70,0.12,true)
@@ -307,6 +318,14 @@ export function createInfrastructure(obstacles:ObstacleGrid) {
   const blades=turbineRotor(), bladeMaterial=new THREE.MeshStandardMaterial({vertexColors:true,roughness:0.86})
   windTurbines.forEach(([x,z],i)=>{
     const batch=batchAt(x,z), y=heightAt(x,z), yaw=0.46+(i%3-1)*0.11
+    const service=siteKit(batch,x,z,yaw,y)
+    service.box('metal','#8c9c90',0,1.35,1.65,1.11,2.45,.12)
+    service.box('metal','#ae9370',.35,1.37,1.75,.10,.20,.07)
+    for(let j=0;j<5;j++)service.box('metal','#626e64',0,.64+j*.095,1.73,.65,.038,.05)
+    if(i%3===0) {
+      service.crate(-4.2,0,3.5,1.56,.9,.98)
+      service.part('tube','wood','#9a8869',-5.9,.60,3.9,1.21,.98,1.21,Math.PI/2)
+    }
     batch.part('tube','mineral',feet,x,y+0.1,z,6.4,1.1,6.4)
     batch.part('stack','metal','#d6dbd1',x,y+26,z,3.45,52,3.45)
     batch.part('box','metal','#bac3ba',x,y+52.7,z,3.0,3.1,6.2,yaw)

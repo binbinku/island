@@ -2,7 +2,7 @@ import * as THREE from 'three'
 import { ImprovedNoise } from 'three/addons/math/ImprovedNoise.js'
 import { mineralMaps } from './materials'
 import { createMeadowSurface, meadowColorFragment } from './meadowSurface'
-import { landArea } from './mapArea'
+import { landArea, span } from './mapArea'
 import { sampleBiome, type Biome } from './biomes'
 import { basinAt, basinRadius, inlandRelief } from './landforms'
 import { acrossAt, carveRiver, channelAt, groundStep, riverLevel, stationAt } from './river'
@@ -11,7 +11,7 @@ import { apron, footprint, places, runway, type Plot } from './places'
 
 const noise = new ImprovedNoise()
 export const mainIslandSpan = 6000
-export const span = 7500
+export { span }
 const cells = span / groundStep
 const stride = cells + 1
 export const step = span / cells

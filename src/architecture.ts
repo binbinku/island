@@ -3,11 +3,18 @@ import { heightAt, seeded } from './terrain'
 import { places, type Building, type Place } from './places'
 import type { ObstacleGrid } from './obstacles'
 
+import { BuildingDoors, doorOpening } from './buildingDoors'
+import { BuildingLevels } from './buildingLevels'
+import { furnishRoom } from './rooms'
+import { detailFacade, dressGrounds } from './settlementDetails'
+import { siteKit } from './siteKit'
 import { SiteMeshes, type Shape, type Finish } from './builtMeshes'
 
 const trim = '#756650', steel = '#636d6b', glass = '#456066', rust = '#885a43', boards = '#938060'
 
-function buildHouse(batch: SiteMeshes, b: Building, index: number) {
+type DoorEntries=Parameters<BuildingDoors['addBank']>[0]
+
+function buildHouse(batch: SiteMeshes, detail:SiteMeshes, site:Place, b: Building, index: number, doors:DoorEntries) {
   const {width:w,depth:d,height:h,style} = b, yaw = b.turn*Math.PI/2
   const ground = heightAt(b.x,b.z), cs = Math.cos(yaw), sn = Math.sin(yaw)
   const world = (x: number,z: number) => [b.x+cs*x+sn*z,b.z-sn*x+cs*z]
@@ -19,11 +26,11 @@ function buildHouse(batch: SiteMeshes, b: Building, index: number) {
     part('box',finish,color,x,y,z,width,height,depth,tilt)
     if (solid) {
       const [px,pz] = world(x,z)
-      batch.obstacles.addBox(px,pz,b.turn%2 ? depth : width,b.turn%2 ? width : depth,0,y+height/2)
+      batch.obstacles.addBox(px,pz,width,depth,yaw,height,ground+y-height/2)
     }
   }
   const wood = style==='alpine' || style==='coast'
-  const finish = wood ? 'wood' : style==='adobe' || style==='mill' || style==='tower' ? 'mineral' : 'metal'
+  const finish = wood ? 'wood' : style==='mill' ? 'brick' : style==='adobe' || style==='tower' ? 'mineral' : 'metal'
   const palette = {
     coast:['#b9b9a0','#bca696','#91a6a2','#a8ac91'],adobe:['#ccab80','#b88c68','#c69b74','#d1b592'],
     alpine:['#8b735b','#797864','#967661','#727c72'],mill:['#a8896e'],barracks:['#838974','#7d8273'],
@@ -31,23 +38,48 @@ function buildHouse(batch: SiteMeshes, b: Building, index: number) {
   }[style]
   const wall = palette[index % palette.length]
   const roofColor = style==='alpine' ? '#dfebec' : style==='adobe' ? '#c7a888' : style==='coast' ? ['#8e6356','#737f79','#777e85'][index%3] : '#687674'
-  const front=d/2, open=!!b.interior
-  const door = style==='hangar' ? w*0.72 : style==='mill' ? 9 : style==='generator' ? 6 : style==='adobe' ? 3.8 : 2.65
-  const clear = style==='hangar' ? 7.9 : style==='mill' || style==='generator' ? 5.8 : 3.05
-  const thick = style==='hangar' || style==='mill' ? 0.5 : 0.32
-
-  if (open) {
-    for (const side of [-1,1]) block(finish,wall,side*(w/2-thick/2),(h-0.3)/2,0,thick,h+0.3,d,true)
-    for (const end of [-1,1]) {
-      if (end < 0 && style!=='mill') {block(finish,wall,0,(h-0.3)/2,-front,w,h+0.3,thick,true); continue}
-      const wing=(w-door)/2
-      for (const side of [-1,1]) block(finish,wall,side*(door+wing)/2,(h-0.3)/2,end*front,wing,h+0.3,thick,true)
-      block(finish,wall,0,(h+clear)/2,end*front,door,h-clear,thick)
+  const front=d/2, bay=['mill','hangar','generator'].includes(style)
+  const door=style==='hangar'?w*.72:style==='mill'?9:style==='generator'?6:doorOpening.width
+  const clear=bay?Math.min(h-.4,style==='hangar'?7.9:5.8):doorOpening.height
+  const thick=bay?.48:.32
+  const kit=siteKit(batch,b.x,b.z,yaw,ground)
+  const near=siteKit(detail,b.x,b.z,yaw,ground)
+  const wing=(w-door)/2, paneWidth=Math.min(3,wing-.7)
+  for(const side of [-1,1]) {
+    block(finish,wall,side*(w/2-thick/2),(h-.3)/2,0,thick,h+.3,d,true)
+    const x=side*(door+wing)/2
+    if(style==='mill' || style==='generator') {
+      const sill=1.5, top=h*.77,span=wing-1.5
+      for(const edge of [-1,1])block(finish,wall,x+edge*(wing-.75)/2,(h-.3)/2,front,.75,h+.3,thick,true)
+      block(finish,wall,x,(sill-.3)/2,front,span,sill+.3,thick,true)
+      block(finish,wall,x,(h+top)/2,front,span,h-top,thick,true)
+      block('glass','#8fa9a0',x,(sill+top)/2,front,span,top-sill,.055,true)
+      const n=Math.ceil(span/1.4)
+      for(let j=0;j<=n;j++)block('metal',steel,x+(j/n-.5)*span,(sill+top)/2,front,.098,top-sill,thick+.04)
+      for(let j=0;j<=3;j++)block('metal',steel,x,sill+(top-sill)*j/3,front,span,.106,thick+.04)
+      block('mineral','#ac9a81',x,sill-.08,front+.11,span+.52,.22,.78)
+    } else if(bay)block(finish,wall,x,(h-.3)/2,front,wing,h+.3,thick,true)
+    else {
+      const strip=(wing-paneWidth)/2, sill=1.02, lintel=2.36
+      for(const edge of [-1,1])block(finish,wall,x+edge*(wing-strip)/2,(h-.3)/2,front,strip,h+.3,thick,true)
+      block(finish,wall,x,(sill-.3)/2,front,paneWidth,sill+.3,thick,true)
+      block(finish,wall,x,(h+lintel)/2,front,paneWidth,h-lintel,thick,true)
+      block('glass','#bdd3c9',x,(sill+lintel)/2,front,paneWidth,lintel-sill,.038,true)
+      for(const edge of [-1,0,1])block('wood',trim,x+edge*paneWidth*.49,1.69,front,.07,1.41,thick+.035)
+      block('wood',trim,x,2.02,front,paneWidth,.055,thick+.035)
+      block('wood',boards,x,1.01,front+.03,paneWidth+.23,.11,thick+.25)
     }
-  } else {
-    block(finish,wall,0,(h-0.6)/2,0,w,h+0.6,d,true)
-    block('wood',style==='adobe' ? '#73664b' : '#58574c',0,1.25,front+0.035,1.55,2.55,0.09)
-    block('wood',boards,0,1.33,front+0.12,1.85,0.19,0.09,false,-0.31)
+  }
+  block(finish,wall,0,(h+clear)/2,front,door,h-clear,thick,true)
+  if(style==='mill') {
+    for(const side of [-1,1]) block(finish,wall,side*(door+wing)/2,(h-.3)/2,-front,wing,h+.3,thick,true)
+    block(finish,wall,0,(h+clear)/2,-front,door,h-clear,thick,true)
+  } else block(finish,wall,0,(h-.3)/2,-front,w,h+.3,thick,true)
+  if(!bay) {
+    const hinge=kit.point(-doorOpening.width/2+.03,.01,front)
+    doors.push({hinge,yaw,open:index%4===1,color:wood?'#a48c70':style==='adobe'?'#81a398':'#889788'})
+    for (const side of [-1,1])block('wood',trim,side*(door/2+.065),clear*.5,front,.13,clear,thick+.16)
+    block('wood',trim,0,clear+.06,front,door+.25,.12,thick+.16)
   }
 
   if (style==='adobe') {
@@ -84,10 +116,14 @@ function buildHouse(batch: SiteMeshes, b: Building, index: number) {
       block('metal',steel,x,h*0.87,front+0.18,0.3,1.55,0.42)
     }
   } else if (style==='tower') {
-    block('mineral','#777f78',0,h+0.25,0,w+3.4,0.6,d+3.4)
-    block('metal',glass,0,h+2.25,0,w+1.5,3.4,d+1.5)
-    for (const side of [-1,1]) for (const x of [-w/2,0,w/2]) {
-      block('metal',steel,x,h+2.25,side*(d/2+0.8),0.26,3.7,0.25)
+    for(const side of [-1,1]) {
+      for(const axis of [false,true]) {
+        const offset=side*4.85
+        block('metal',steel,axis?offset:0,h+.45,axis?0:offset,axis?.24:10,.90,axis?10:.24,true)
+        block('glass','#b6d4d0',axis?offset:0,h+2.16,axis?0:offset,axis?.06:10,2.55,axis?10:.06,true)
+        for(const n of [-4.8,-2.4,0,2.4,4.8])
+          block('metal',steel,axis?offset:n,h+2.2,axis?n:offset,.13,3,.13)
+      }
     }
     block('metal',roofColor,0,h+4.1,0,w+3,0.6,d+3)
     part('tube','metal',steel,-w/3,h+6.2,0,0.18,4,0.18)
@@ -100,66 +136,11 @@ function buildHouse(batch: SiteMeshes, b: Building, index: number) {
     }
   }
 
-  if (style!=='hangar') {
-    // Recessed-colour panes with sills and mullions, some boarded over.
-    for (const side of [-1,1]) {
-      const x = side*(w+door)/4, paneWidth = Math.min(2.7,(w-door)/2-0.75)
-      const paneY = open ? 1.85 : Math.min(2.3,h*0.52)
-      block('wood',trim,x,paneY,front+thick/2+0.04,paneWidth+0.22,1.52,0.12)
-      block('metal',glass,x,paneY,front+thick/2+0.12,paneWidth,1.30,0.08)
-      block('wood',boards,x,paneY,front+thick/2+0.18,0.09,1.35,0.05)
-      if ((index+side)%3!==0) block('wood',boards,x,paneY-0.08,front+thick/2+0.23,paneWidth+0.22,0.20,0.10,false,side*0.17)
-      block('mineral','#a49f87',x,paneY-0.8,front+thick/2+0.08,paneWidth+0.4,0.14,0.36)
-      for (let j=0; j<3; j++) {
-        const z=(j-1)*d*0.27
-        block('metal',glass,side*(w/2+0.04),h*0.58,z,0.1,Math.min(2,h*0.34),Math.min(3,d/5))
-        block('wood',trim,side*(w/2+0.11),h*0.58,z,0.08,Math.min(2,h*0.34)+0.16,0.11)
-      }
-    }
-  }
+  detailFacade(kit,near,b,site,index)
+  furnishRoom(near,b,site,index)
   if (b.interior) {
-    const [px,pz] = world(0,front+thick/2+0.29)
-    const signY = style==='hangar' || style==='mill' || style==='generator' ? clear+0.65 : h-0.39
-    batch.sign(b.interior,px,ground+signY,pz,yaw,Math.min(door+1.8,9),style==='hangar' ? 1.5 : 0.77,style==='adobe' ? '#805c44' : '#435c59')
-    furnish()
-  }
-
-  function furnish() {
-    const desk = (x:number,z:number,width:number) => {
-      block('wood','#907e64',x,0.98,z,width,0.18,1.2,true)
-      for (const side of [-1,1]) block('metal',steel,x+side*(width/2-0.13),0.46,z,0.17,0.92,1)
-    }
-    if (style==='coast' || style==='adobe') {
-      desk(-w/2+2.5,-d*0.24,3.5)
-      for (const side of [-1,1]) {
-        const x = side*(w/2-0.9), length=d*0.55
-        for (const end of [-1,1]) block('metal',steel,x,1.05,end*length/2,0.6,2.1,0.12)
-        for (const y of [0.32,1.08,1.92]) block('wood',boards,x,y,0,0.9,0.13,length,true)
-      }
-      if (style==='adobe') part('tube','metal',rust,w/2-2.2,0.6,-d/3,0.85,1.2,0.85)
-    } else if (style==='alpine' || style==='barracks') {
-      for (const side of [-1,1]) for (const z of [-d*0.25,d*0.21]) {
-        const x=side*(w/2-1.35), bunk=style==='barracks', length=Math.min(3.0,d*0.31)
-        block('wood',bunk ? '#717d6a' : boards,x,0.49,z,bunk ? 1.6 : 0.72,0.21,length,true)
-        block('wood',bunk ? trim : boards,x+side*0.35,0.91,z,0.13,0.63,length)
-        for (const end of [-1,1]) block('metal',steel,x,0.24,z+end*(length/2-0.14),0.65,0.48,0.16)
-        if (bunk) block('metal','#797f73',x-side*1.7,0.93,z,0.73,1.86,0.72,true)
-      }
-    } else {
-      for (const side of [-1,1]) {
-        const x=side*w*0.32
-        desk(x,-d*0.24,4.4)
-        for (let i=0;i<3;i++) {
-          const z=(i-1)*3.3+d*0.12
-          block('wood','#8c795f',x,0.77,z,2.4,1.54,2.25,true)
-          for (const dx of [-0.86,0.86]) block('metal',steel,x+dx,0.78,z,0.09,1.58,2.28)
-        }
-        if (style==='mill' || style==='generator') {
-          block('metal','#718274',x-side*3.9,0.78,-d*0.25,2.4,1.56,4.1,true)
-          part('tube','metal',steel,x-side*3.9,2.12,-d*0.25,1.65,1.24,1.65)
-        }
-      }
-    }
+    const signY=bay?clear+.48:Math.min(h-.21,clear+.55)
+    kit.sign(b.interior,0,signY,front+thick/2+.10,Math.min(door+2.2,8),bay?.85:.62,style==='adobe'?'#805c44':'#435c59')
   }
 
   // Small edge growth leaves entrances and paved walking corridors clear.
@@ -236,14 +217,31 @@ function industry(batch: SiteMeshes,site: Place) {
 
 export function createArchitecture(obstacles: ObstacleGrid) {
   const meshes: THREE.Mesh[] = []
+  const doors=new BuildingDoors(obstacles),levels=new BuildingLevels()
+  const close:{x:number;z:number;radius:number;meshes:THREE.Mesh[]}[]=[]
   for (const site of places) {
+    const entries:DoorEntries=[]
+    const detail=new SiteMeshes(obstacles)
     const batch = new SiteMeshes(obstacles)
-    site.buildings.forEach((b,i) => buildHouse(batch,b,i))
+    site.buildings.forEach((b,i) => {
+      buildHouse(batch,detail,site,b,i,entries)
+      levels.build(b,batch,obstacles)
+    })
+    doors.addBank(entries)
+    dressGrounds(batch,detail,site)
     industry(batch,site)
     const [x,z] = site.entry, signYaw=site.facing
     entranceSign(batch,site.name,x+Math.cos(signYaw)*7,z-Math.sin(signYaw)*7,signYaw)
     if (site.name==='南湾镇') entranceSign(batch,'南湾镇 ↑',-173,2120,0)
-    meshes.push(...batch.finish())
+    const near=detail.finish()
+    close.push({x:site.x,z:site.z,radius:Math.hypot(site.width,site.depth)/2+115,meshes:near})
+    meshes.push(...batch.finish(),...near)
   }
-  return meshes
+  meshes.push(...doors.meshes)
+  return {meshes,doors,levels,updateDetails(p:THREE.Vector3) {
+    for(const site of close) {
+      const visible=(site.x-p.x)**2+(site.z-p.z)**2<site.radius**2
+      for(const m of site.meshes)m.visible=visible
+    }
+  }}
 }

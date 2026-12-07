@@ -1,3 +1,5 @@
+export const span = 7500
+
 function dryFraction(first: number, second: number, third: number): number {
   if (first <= 0 && second <= 0 && third <= 0) return 0
   if (first > 0 && second > 0 && third > 0) return 1

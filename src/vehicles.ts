@@ -5,6 +5,7 @@ import type { Outcrops } from './outcrops'
 import type { IslandPlayer } from './player'
 import type { createVehiclePhysics, Ride, VehicleKind } from './vehiclePhysics'
 import { viewDistance } from './visibility'
+import type { VehicleSave } from './saveData'
 
 export type { Ride, VehicleKind } from './vehiclePhysics'
 export type Fleet = ReturnType<typeof createVehicles>
@@ -46,22 +47,31 @@ export function createVehicles(obstacles: ObstacleGrid, rocks: Outcrops['surface
         const x=origin.x-Math.sin(angle)*distance,z=origin.z-Math.cos(angle)*distance
         if (!fits(x,z,kind,player)) continue
         const ride=physics.add(kind,new T.Vector3(x,ground(x,z)+.18,z),yaw)
-        ride.setNightLevel(nightLevel)
-        rides.push(ride)
-        group.add(ride.hull)
-        return ride
+        return register(ride)
       }
     }
   }
-  function blocks(x:number,z:number) {
+  function register(ride:Ride) {
+    ride.setNightLevel(nightLevel)
+    rides.push(ride)
+    group.add(ride.hull)
+    return ride
+  }
+  async function restore(saved:VehicleSave[]) {
+    if (!saved.length) return
+    const engine=await prepare()
+    for (const entry of saved) register(engine.add(entry.kind,new T.Vector3().copy(entry.position),entry.parkingYaw,entry))
+  }
+  function overlaps(x:number,z:number,feet:number|undefined,padding:number,height:number) {
     for(const r of rides){
       const p=r.hull.position, dx=x-p.x,dz=z-p.z
-      if(Math.abs(dx)>4 || Math.abs(dz)>4 || p.y-ground(x,z)>2.5)continue
+      if(Math.abs(dx)>4+padding || Math.abs(dz)>4+padding || (feet===undefined ? p.y-ground(x,z)>2.5 : feet>p.y+2.1 || feet+height<p.y-.15))continue
       const lateral=dx*Math.cos(r.yaw)-dz*Math.sin(r.yaw),along=dx*Math.sin(r.yaw)+dz*Math.cos(r.yaw)
-      if(Math.abs(lateral)<(r.kind==='car'?1.16:.96) && Math.abs(along)<(r.kind==='car'?1.82:1.65))return true
+      if(Math.abs(lateral)<(r.kind==='car'?1.16:.96)+padding && Math.abs(along)<(r.kind==='car'?1.82:1.65)+padding)return true
     }
     return false
   }
+  const blocks=(x:number,z:number,feet?:number)=>overlaps(x,z,feet,0,1.9)
   function nearest(p:T.Vector3) {
     let best:Ride|undefined, distance=4.5**2
     for (const ride of rides) {
@@ -110,7 +120,14 @@ export function createVehicles(obstacles: ObstacleGrid, rocks: Outcrops['surface
     }
     return false
   }
-  return {rides,group,blocks,nearest,camera,view,leave,prepare,spawn,altitude,
+  return {rides,group,blocks,overlaps,nearest,camera,view,leave,prepare,spawn,altitude,restore,
+    viewSnapshot:()=>({orbit,elevation}),
+    restoreView(r:Ride, saved:{orbit:number;elevation:number}) {
+      orbit=saved.orbit
+      elevation=saved.elevation
+      alignView(r)
+      view(r,0)
+    },
     setNightLevel(level: number) {
       nightLevel = level
       for (const ride of rides) ride.setNightLevel(level)
