@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#173d43">
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231d4949'/%3E%3Cpath d='m5 21 9-13 7 9 2-3 5 7zm1 4h20' fill='none' stroke='%23f0eacb' stroke-width='2'/%3E%3C/svg%3E">
+    <title>Island · 群岛自由探索</title>
+  </head>
+  <body>
+    <section id="front-menu" class="front" aria-labelledby="game-title">
+      <div class="menu-content">
+        <h1 class="island-banner" id="game-title">Island</h1>
+        <p class="menu-meta">群岛自由探索 <span>／</span> 6 × 6 km 主岛</p>
+        <button class="primary-action" id="start-game" autofocus>开始游戏 <span aria-hidden="true">↗</span></button>
+      </div>
+    </section>
+    <section id="loading" class="front" hidden aria-labelledby="load-title">
+      <div class="menu-content"><p class="menu-brand">Island</p><h2 id="load-title">正在上岛</h2>
+        <p id="loading-label" role="status"></p><progress id="load-progress" max="100" value="0" aria-label="载入进度"></progress>
+        <button id="retry" class="primary-action" hidden>重新载入</button>
+      </div>
+    </section>
+    <dialog id="pause-menu" aria-labelledby="pause-title"><p class="menu-brand">Island</p><h2 id="pause-title">暂停菜单</h2>
+      <button class="primary-action" id="resume-game">继续游戏</button>
+      <button class="menu-action" data-spawn="car">生成越野车</button>
+      <button class="menu-action" data-spawn="heli">生成直升机</button>
+      <p id="spawn-status" role="status" hidden></p>
+      <div class="time-setting">
+        <label for="island-time">岛上时间</label>
+        <output id="time-readout" for="island-time"></output>
+        <input type="range" id="island-time" min="0" max="1439" step="1">
+        <div class="time-presets" role="group" aria-label="快捷时间">
+          <button type="button" value="390">清晨</button>
+          <button type="button" value="720">正午</button>
+          <button type="button" value="1080">傍晚</button>
+          <button type="button" value="1320">夜间</button>
+        </div>
+      </div>
+      <div class="effect-settings" role="group" aria-label="画面效果">
+        <label><input type="checkbox" id="bloom-setting" checked>辉光 Bloom</label>
+        <label><input type="checkbox" id="gtao-setting" checked>环境光遮蔽 GTAO</label>
+      </div>
+      <button class="menu-action" id="god-mode">开启上帝模式</button>
+      <button class="menu-action" id="back-menu">返回主菜单</button>
+    </dialog>
+    <main id="world" aria-label="温带、沙漠和雪地海岛三维场景"></main>
+    <header class="identity">
+      <div class="eyebrow"><i></i> ISLAND FIELD STUDY</div>
+      <h1>潮屿<span>MOTU</span></h1>
+      <p id="map-scale"></p>
+      <p id="walk-readout" hidden></p>
+    </header>
+    <aside class="bearing" aria-label="相机朝向">
+      <svg viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="21"/><g id="needle"><path d="M24 6l5 21-5-3z" fill="#f8f6df"/><path d="M24 6l-5 21 5-3z" fill="#98c1b6"/><path d="M24 42l-5-15 5-3 5 3z" fill="#344e52"/></g></svg>
+      <output id="heading">N · 000°</output>
+    </aside>
+    <div class="tools">
+      <button id="pause-button" aria-haspopup="dialog"><kbd>Esc</kbd> 菜单</button>
+      <button id="map-button" aria-haspopup="dialog"><kbd>G</kbd> 地图</button>
+      <div id="hints"><span id="walk-hints"></span></div>
+      <button id="toggle" aria-expanded="true" aria-controls="hints" title="收起操作提示" aria-label="收起操作提示"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m7 5 5 5-5 5"/></svg></button>
+    </div>
+    <div id="reticle" aria-hidden="true" hidden></div>
+    <dialog id="field-map" aria-labelledby="chart-title">
+      <header class="map-header">
+        <div><div class="eyebrow"><i></i> MOTU / FIELD MAP</div><h2 id="chart-title">全岛地图</h2></div>
+        <button id="map-close" aria-label="关闭地图">关闭 <kbd>G</kbd></button>
+      </header>
+      <aside class="map-legend" aria-label="地图图例">
+        <details open>
+          <summary>地图标记</summary>
+          <div class="legend-items">
+            <span><b class="legend-player" aria-hidden="true">▲</b>角色</span>
+            <span><svg class="legend-rock" viewBox="-7 -7 14 14" aria-hidden="true"><path/></svg>岩堆</span>
+            <div class="site-key"></div>
+            <span class="road-key">马路</span><span class="grid-key">输电线</span>
+          </div>
+          <h3>地貌</h3>
+          <div class="legend-items"><span class="temperate-key">温带</span><span class="desert-key">沙漠</span><span class="snow-key">雪地</span></div>
+        </details>
+      </aside>
+      <div class="chart">
+        <canvas aria-label="北向上全岛地形图"></canvas>
+        <span class="player-pin" aria-label="角色位置">▲</span>
+      </div>
+      <div class="map-view">
+        <span class="map-north" aria-label="北向上">↑ 北</span>
+        <div class="map-ruler"><span class="map-zoom"></span><span class="map-distance">500 m</span></div>
+      </div>
+      <footer class="map-footer">
+        <div class="map-status"></div>
+        <div class="map-controls"><span>滚轮缩放</span><span>拖动平移</span><span><kbd>H</kbd> 传送</span></div>
+      </footer>
+    </dialog>
+    <div id="travel-status" role="status" hidden></div>
+    <div id="ride-prompt" hidden></div>
+    <div id="notice" role="status" hidden></div>
+    <script type="module" src="/src/menu.ts"></script>
+  </body>
+</html>
