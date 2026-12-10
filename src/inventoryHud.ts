@@ -1,5 +1,7 @@
 import { Furnace, furnaceSlots, smeltSeconds } from './furnaces'
-import { bagSize, beltSize, items, recipes, vitalNames, SurvivalInventory, type Item, type Craftable, type Vital } from './survival'
+import { bagSize, beltSize, craftMaterials, isStorage, items, recipes, storageTypes, vitalNames, SurvivalInventory, type Item, type Craftable, type Vital } from './survival'
+import { transferStorage, type StorageWorld, type Container } from './storage'
+import { grades } from './constructionRules'
 import { inventoryPreview } from './inventoryPreview'
 import './survivalHud.css'
 
@@ -10,7 +12,7 @@ const glyphs: Record<Vital,string> = {
 }
 
 export function inventoryHud(state: SurvivalInventory, equip: (item: Item | null)=>void,
-  tickFurnaces:()=>void, stow:(furnace:Furnace)=>boolean) {
+  tickFurnaces:()=>void, stow:(furnace:Furnace)=>boolean, storage:StorageWorld, yard:boolean, stowBox:(box:Container)=>void) {
   const dialog=document.querySelector<HTMLDialogElement>('#backpack')!
   const hud=document.querySelector<HTMLElement>('#survival-hud')!
   const home=document.querySelector<HTMLElement>('#hud-home')!
@@ -29,6 +31,20 @@ export function inventoryHud(state: SurvivalInventory, equip: (item: Item | null
   const toggle=furnacePage.querySelector<HTMLButtonElement>('#furnace-toggle')!
   const collect=furnacePage.querySelector<HTMLButtonElement>('#furnace-stow')!
   const furnaceStart=bagSize+beltSize
+  const storageStart=furnaceStart+furnaceSlots.length
+  const storagePage=dialog.querySelector<HTMLElement>('#storage-page')!
+  const storageGrid=storagePage.querySelector<HTMLElement>('#storage-slots')!
+  const storageTitle=storagePage.querySelector<HTMLElement>('#storage-title')!
+  const storageCapacity=storagePage.querySelector<HTMLElement>('#storage-capacity')!
+  const territory=storagePage.querySelector<HTMLElement>('#storage-territory')!
+  const feedback=storagePage.querySelector<HTMLOutputElement>('#storage-feedback')!
+  const pack=storagePage.querySelector<HTMLButtonElement>('#storage-stow')!
+  let container:Container|undefined
+  const claim=storagePage.querySelector<HTMLButtonElement>('#storage-claim')!
+  claim.onclick=()=>{
+    if(container && storage.claim(container)){feedback.value='基地已认领，可以使用图纸扩建';refresh()}
+  }
+  pack.onclick=()=>{if(container)stowBox(container)}
   let furnace:Furnace|undefined
   const recipeList=sidebar.querySelector<HTMLElement>('#recipes')!
   const craftResult=detail.querySelector<HTMLElement>('#craft-result')!
@@ -37,7 +53,7 @@ export function inventoryHud(state: SurvivalInventory, equip: (item: Item | null
   const purpose=detail.querySelector<HTMLElement>('#recipe-purpose')!
   const recipeIcon=detail.querySelector<HTMLImageElement>('#recipe-icon')!
   let selectedRecipe:Craftable='stoneAxe', craftMessage=''
-  const costs=(['wood','stone'] as const).map(material=>{
+  const costs=craftMaterials.map(material=>{
     const label=document.createElement('span')
     detail.querySelector('.ingredients')!.append(label)
     return {material,label}
@@ -54,7 +70,7 @@ export function inventoryHud(state: SurvivalInventory, equip: (item: Item | null
   })
   craftButton.addEventListener('click',()=>{
     cancelDrag(); picked=undefined
-    craftMessage=state.craft(selectedRecipe)
+    craftMessage=state.craft(selectedRecipe,yard && isStorage(selectedRecipe))
     refresh()
   })
   const vitals=document.querySelector<HTMLElement>('#vitals')!
@@ -66,7 +82,7 @@ export function inventoryHud(state: SurvivalInventory, equip: (item: Item | null
     vitals.append(row)
     return {vital,number:row.querySelector('strong')!,bar:row.querySelector('progress')!}
   })
-  const slots=Array.from({length:furnaceStart+furnaceSlots.length},(_,index)=>{
+  const slots=Array.from({length:storageStart+Math.max(...Object.values(storageTypes).map(s=>s.capacity))},(_,index)=>{
     const button=document.createElement('button')
     button.type='button'
     button.className='item-slot'
@@ -81,7 +97,7 @@ export function inventoryHud(state: SurvivalInventory, equip: (item: Item | null
     img.alt=''; img.draggable=false; img.hidden=true
     name.className='slot-name'; count.className='slot-count'
     button.append(img,name,count)
-    const grid=index>=furnaceStart ? furnaceGrid : index<bagSize ? bag : belt
+    const grid=index>=storageStart ? storageGrid : index>=furnaceStart ? furnaceGrid : index<bagSize ? bag : belt
     grid.append(button)
     return {button,img,name,count}
   })
@@ -91,6 +107,7 @@ export function inventoryHud(state: SurvivalInventory, equip: (item: Item | null
   let shownCounts=[-1,-1,-1], shownBurning=false
   function contents(index:number) {
     if (index<furnaceStart) return state.slots[index]
+    if (index>=storageStart) return container?.state.slots[index-storageStart]
     const item=furnaceSlots[index-furnaceStart]
     const count=furnace?.state[item] ?? 0
     return count ? {item,count} : null
@@ -137,9 +154,13 @@ export function inventoryHud(state: SurvivalInventory, equip: (item: Item | null
     }
     let occupied=0
     slots.forEach(({button,img,name,count},index)=>{
-      if(index>=furnaceStart) return
-      const stack=state.slots[index], quick=index>=bagSize
-      const label=(quick?'快捷栏 ':'背包格 ')+(quick?index-bagSize+1:index+1)
+      const inStorage=index>=storageStart,quick=index>=bagSize && index<furnaceStart
+      if(inStorage){
+        button.hidden=!container || index-storageStart>=container.state.slots.length
+        if(button.hidden)return
+      }else if(index>=furnaceStart)return
+      const stack=contents(index)
+      const label=inStorage?'容器格 '+(index-storageStart+1):quick?'快捷栏 '+(index-bagSize+1):'背包格 '+(index+1)
       const itemName=stack ? items[stack.item].name : ''
       button.setAttribute('aria-label',label+'，'+(stack ? itemName+' ×'+stack.count : '空'))
       button.title=stack ? itemName : label
@@ -153,20 +174,23 @@ export function inventoryHud(state: SurvivalInventory, equip: (item: Item | null
       if (icon && img.getAttribute('src')!==icon) img.src=icon
       name.textContent=itemName
       count.textContent=stack ? '×'+stack.count : ''
-      if (!quick && stack) occupied++
+      if (index<bagSize && stack) occupied++
     })
     capacity.textContent=occupied+' / '+bagSize
     capacity.setAttribute('aria-label','已用 '+occupied+' 格，共 '+bagSize+' 格')
     if (dialog.open && !detail.hidden) {
-      const recipe=recipes[selectedRecipe], issue=state.craftIssue(selectedRecipe)
+      const free=yard && isStorage(selectedRecipe)
+      const recipe=recipes[selectedRecipe], issue=state.craftIssue(selectedRecipe,free)
       title.textContent=items[selectedRecipe].name
       purpose.textContent=recipe.purpose
       craftButton.disabled=!!issue
-      craftButton.setAttribute('aria-label','制作'+items[selectedRecipe].name)
+      craftButton.textContent=free?'免费领取':'制作'
+      craftButton.setAttribute('aria-label',craftButton.textContent+items[selectedRecipe].name)
       craftResult.textContent=craftMessage || issue
       craftButton.title=issue
       for (const {material,label} of costs) {
-        const owned=state.count(material), needed=recipe[material]
+        const owned=state.count(material), needed=recipe[material] ?? 0
+        label.hidden=free || !needed
         label.textContent=items[material].name+' '+owned+' / '+needed
         label.classList.toggle('missing',owned<needed)
         label.title='持有 '+owned+'，需要 '+needed
@@ -179,6 +203,25 @@ export function inventoryHud(state: SurvivalInventory, equip: (item: Item | null
       }
     }
     refreshFurnace()
+    if(container && !storagePage.hidden){
+      const {kind,slots}=container.state,used=slots.filter(Boolean).length
+      storageTitle.textContent=items[kind].name
+      storageCapacity.textContent=used+' / '+slots.length
+      const unclaimed=!!storage.unclaimed(container)
+      claim.hidden=kind!=='cupboard' || !unclaimed
+      pack.hidden=unclaimed
+      territory.hidden=kind!=='cupboard'
+      if(!territory.hidden){
+        const {total,counts}=storage.territory(container)
+        territory.textContent=(unclaimed?'无主基地':'我的领地')+' · '+total+' 个构件\n'+grades.map((g,i)=>g.name+' '+counts[i]).join('　')
+      }
+      pack.disabled=used>0 || occupied===bagSize
+      pack.textContent='收起'+items[kind].name
+      pack.title=used?'清空后可收起':occupied===bagSize?'背包已满':'收回背包'
+      if(!feedback.value)feedback.value=unclaimed
+        ? kind==='cupboard'?'认领后可扩建、升级和拆改':'可以取走箱中物资'
+        : pack.disabled?pack.title:kind==='cupboard'?'可存入木头、石头和金属碎片':''
+    }
     equip(state.equipped)
     if (dialog.open) preview?.render(state.equipped,forcePreview)
   }
@@ -188,6 +231,11 @@ export function inventoryHud(state: SurvivalInventory, equip: (item: Item | null
     refresh()
   }
   function move(source:number,destination:number) {
+    if(container && !storagePage.hidden){
+      const logical=(i:number)=>i>=storageStart?i-furnaceSlots.length:i
+      feedback.value=transferStorage(container.state,state,logical(source),logical(destination))
+      return
+    }
     if (source<furnaceStart && destination<furnaceStart) {state.move(source,destination);return}
     if (!furnace || furnacePage.hidden || (source>=furnaceStart && destination>=furnaceStart)) return
     tickFurnaces()
@@ -220,6 +268,8 @@ export function inventoryHud(state: SurvivalInventory, equip: (item: Item | null
     cancelDrag(); picked=undefined; craftMessage=''
     tickFurnaces()
     furnacePage.hidden=!furnace || index!==0
+    storagePage.hidden=!container || index!==0
+    dialog.classList.toggle('storing',!storagePage.hidden)
     dialog.classList.toggle('crafting',index===1)
     detail.hidden=sidebar.hidden=index!==1
     panel.setAttribute('aria-labelledby',tabs[index].id)
@@ -305,11 +355,19 @@ export function inventoryHud(state: SurvivalInventory, equip: (item: Item | null
     if (!button || !e.key.startsWith('Arrow')) return
     const offsets: Record<string,number>={ArrowLeft:-1,ArrowRight:1,ArrowUp:-6,ArrowDown:6}
     const index=Number(button.dataset.slot)
+    if (!storagePage.hidden) {
+      if(index<bagSize && index%6===5 && e.key==='ArrowRight'){
+        slots[storageStart+Math.min(Math.floor(index/6)*6,container!.state.slots.length-6)].button.focus();e.preventDefault();return
+      }
+      if(index>=storageStart && (index-storageStart)%6===0 && e.key==='ArrowLeft'){
+        slots[Math.min(Math.floor((index-storageStart)/6)*6+5,bagSize-1)].button.focus();e.preventDefault();return
+      }
+    }
     if (!furnacePage.hidden) {
       if(index>=furnaceStart && e.key==='ArrowLeft'){slots[5].button.focus();e.preventDefault();return}
       if(index<furnaceStart && index%6===5 && e.key==='ArrowRight'){slots[furnaceStart].button.focus();e.preventDefault();return}
       if(index>=furnaceStart && (e.key==='ArrowUp' || e.key==='ArrowDown')){
-        const neighbor=slots[index+(e.key==='ArrowUp'?-1:1)]
+        const neighbor=index===storageStart-1 && e.key==='ArrowDown'?undefined:slots[index+(e.key==='ArrowUp'?-1:1)]
         const action=!toggle.disabled?toggle:!collect.hidden && !collect.disabled?collect:tabs[0]
         const next=index===furnaceStart && e.key==='ArrowUp'?tabs[0]:neighbor?.button ?? action
         next.focus()
@@ -334,8 +392,10 @@ export function inventoryHud(state: SurvivalInventory, equip: (item: Item | null
     dialog,refresh,select,refreshFurnace,
     get furnaceOpen(){return dialog.open && !furnacePage.hidden},
     itemIcons:()=>getPreview().icons,
-    show(station?:Furnace) {
+    show(station?:Furnace,box?:Container) {
       furnace=station
+      container=box;feedback.value=''
+      if(box)storage.setOpen(box,true)
       furnacePage.querySelector('h3')!.textContent=station?.state.public?'公共熔炉':'熔炉'
       dialog.append(hud)
       dialog.showModal()
@@ -348,6 +408,8 @@ export function inventoryHud(state: SurvivalInventory, equip: (item: Item | null
       cancelDrag(); picked=undefined
       dialog.close()
       furnace=undefined;furnacePage.hidden=true
+      if(container)storage.setOpen(container,false)
+      container=undefined;storagePage.hidden=true;dialog.classList.remove('storing')
       home.append(hud)
       refresh()
     },

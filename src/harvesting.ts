@@ -2,13 +2,15 @@ import * as T from 'three'
 import { ObstacleGrid, type Obstacle } from './obstacles'
 import { items, type Item, type SurvivalInventory } from './survival'
 import type { ResourceSave } from './saveData'
+import type { GroundItems } from './groundItems'
 
 export const resources = {
-  branch: {name:'碎木头', material:'wood', tool:null, hits:1},
-  pebble: {name:'碎石头', material:'stone', tool:null, hits:1},
-  tree: {name:'树木', material:'wood', tool:'stoneAxe', hits:5},
-  boulder: {name:'石矿', material:'stone', tool:'stonePickaxe', hits:5},
-  ore: {name:'金属矿', material:'metalOre', tool:'stonePickaxe', hits:4},
+  branch: {name:'碎木头', material:'wood', tools:[], hits:1, action:'拾取'},
+  pebble: {name:'碎石头', material:'stone', tools:[], hits:1, action:'拾取'},
+  tree: {name:'树木', material:'wood', tools:['stoneAxe'], hits:5, action:'砍伐'},
+  boulder: {name:'石矿', material:'stone', tools:['stonePickaxe'], hits:5, action:'开采'},
+  ore: {name:'金属矿', material:'metalOre', tools:['stonePickaxe'], hits:4, action:'开采'},
+  oilBarrel: {name:'油桶', material:'fuel', tools:['stoneAxe','stonePickaxe'], hits:3, action:'敲击'},
 } as const
 export type ResourceKind = keyof typeof resources
 type Instance = { mesh:T.InstancedMesh; index:number; near:boolean; original?:T.Matrix4 }
@@ -21,9 +23,9 @@ const hidden=new T.Matrix4().makeScale(0,0,0)
 const center=new T.Vector2()
 
 export function resourcePrompt(node:ResourceNode, equipped:Item|null) {
-  const {name,tool}=resources[node.kind]
-  if (!tool) return 'E  拾取'+name
-  const action=tool===equipped ? (node.kind==='tree'?'左键砍伐':'左键开采') : '需要'+items[tool].name
+  const resource=resources[node.kind], {name,tools}=resource
+  if (!tools.length) return 'E  拾取'+name
+  const action=tools.some(t=>t===equipped) ? '左键'+resource.action : '需要'+tools.map(t=>items[t].name).join('或')
   return name+' · '+action+' · 剩余 '+node.remaining+' 次'
 }
 
@@ -44,7 +46,7 @@ export class HarvestWorld {
 
   add(kind:ResourceKind,x:number,z:number,base:number,radius:number,height:number) {
     const node:ResourceNode={kind,x,z,base,radius,height,remaining:resources[kind].hits,parts:[]}
-    if (resources[kind].tool) node.obstacle=this.obstacles.add(x,z,radius,height)
+    if (resources[kind].tools.length) node.obstacle=this.obstacles.add(x,z,radius,height,kind==='oilBarrel' ? base : undefined)
     this.maxRadius=Math.max(this.maxRadius,radius)
     const key=Math.floor(x/cellSize)+','+Math.floor(z/cellSize)
     let cell=this.cells.get(key)
@@ -68,6 +70,23 @@ export class HarvestWorld {
     }
   }
 
+  // Include depleted nodes when selecting permanent building lots.
+  resourceInLot(x:number,z:number,radius:number){
+    const range=radius+this.maxRadius
+    for(let col=Math.floor((x-range)/cellSize);col<=Math.floor((x+range)/cellSize);col++)
+      for(let row=Math.floor((z-range)/cellSize);row<=Math.floor((z+range)/cellSize);row++)
+        if(this.cells.get(col+','+row)?.some(n=>Math.hypot(n.x-x,n.z-z)<=radius+n.radius))return true
+    return false
+  }
+  pickupAt(x:number,z:number,y:number,radius:number,top:number) {
+    const range=radius+.6
+    for(let col=Math.floor((x-range)/cellSize);col<=Math.floor((x+range)/cellSize);col++)
+      for(let row=Math.floor((z-range)/cellSize);row<=Math.floor((z+range)/cellSize);row++)
+        if(this.cells.get(col+','+row)?.some(n=>n.remaining>0 && !resources[n.kind].tools.length && n.base<top &&
+          n.base+n.height>y && Math.hypot(n.x-x,n.z-z)<radius+n.radius))return true
+    return false
+  }
+
   private hitDistance(node:ResourceNode) {
     let nearest=Infinity
     for (const part of node.parts) {
@@ -77,7 +96,7 @@ export class HarvestWorld {
       this.probe.geometry=part.mesh.geometry
       this.probe.material=part.mesh.material
       this.probe.matrixWorld.multiplyMatrices(part.mesh.matrixWorld,this.matrix)
-      if (!resources[node.kind].tool) {
+      if (!resources[node.kind].tools.length) {
         // Give the slender sticks a few centimetres of aiming tolerance.
         const geometry=this.probe.geometry
         if (!geometry.boundingBox) geometry.computeBoundingBox()
@@ -124,12 +143,15 @@ export class HarvestWorld {
     return true
   }
 
-  gather(node:ResourceNode, tool:Item|null, inventory:SurvivalInventory) {
+  gather(node:ResourceNode, tool:Item|null, inventory:SurvivalInventory, drops:GroundItems) {
     const resource=resources[node.kind]
-    if (!node.remaining || tool!==resource.tool) return
-    if (!inventory.receive(resource.material)) return '背包已满'
+    if (!node.remaining || (resource.tools.length ? !resource.tools.some(t=>t===tool) : tool!==null)) return
+    if (node.kind==='oilBarrel') {
+      if (node.remaining===1) drops.spawnAt(resource.material,{x:node.x,y:node.base,z:node.z})
+    } else if (!inventory.receive(resource.material)) return '背包已满'
     this.changed.add(node)
     if (--node.remaining===0) this.deplete(node,regeneration)
+    if (node.kind==='oilBarrel') return node.remaining ? '油桶 · 剩余 '+node.remaining+' 次' : '油桶已敲碎 · 掉落燃油'
     return items[resource.material].name+' +1'
   }
 
@@ -148,6 +170,16 @@ export class HarvestWorld {
   snapshot():ResourceSave[] {
     return Array.from(this.changed,node=>({kind:node.kind,x:node.x,z:node.z,remaining:node.remaining,
       regrowIn:Math.min(regeneration,Math.max(0,(this.dormant.get(node) ?? this.clock)-this.clock))}))
+  }
+
+  waitForSpace(nodes:ResourceNode[],occupied:(node:ResourceNode)=>boolean) {
+    // Older saves can already have a building or vehicle on a new resource site.
+    for (const node of nodes) {
+      if (this.changed.has(node) || !occupied(node)) continue
+      node.remaining=0
+      this.changed.add(node)
+      this.deplete(node,0)
+    }
   }
 
   restore(saved:ResourceSave[]) {
@@ -171,7 +203,7 @@ export class HarvestWorld {
         part.mesh.instanceMatrix.needsUpdate=true
         part.original=undefined
       }
-      if (node.obstacle) node.obstacle=this.obstacles.add(node.x,node.z,node.radius,node.height)
+      if (node.obstacle) node.obstacle=this.obstacles.add(node.x,node.z,node.radius,node.height,node.obstacle.base)
       node.remaining=resources[node.kind].hits
       this.dormant.delete(node)
       this.changed.delete(node)

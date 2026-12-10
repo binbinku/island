@@ -1,9 +1,9 @@
-import type { Snapshot } from './saveData'
+import type { GameMode, Snapshot } from './saveData'
 import type { SaveHooks } from './exploration'
 import { readSlots, saveError, slotName, slots, writeSlot, type Slot, type SlotEntry } from './saveStore'
 
-type Game = {snapshot:()=>Snapshot; begin:()=>void}
-type Start = (hooks:SaveHooks, state?:Snapshot)=>Promise<Game>
+type Game = {snapshot:()=>Snapshot; begin:()=>void; resetYard?:()=>void}
+type Start = (hooks:SaveHooks, state?:Snapshot, mode?:GameMode)=>Promise<Game>
 type PendingLoad = {slot:Slot; revision:string; mainRevision:string|null}
 const element = <T extends HTMLElement=HTMLElement>(id:string)=>document.querySelector<T>('#'+id)!
 const dateFormat=new Intl.DateTimeFormat('zh-CN',{dateStyle:'medium',timeStyle:'medium'})
@@ -31,6 +31,7 @@ export function saveMenu(start:Start, failed:(message:string)=>void) {
   const toast=element('game-save-status')
   let game:Game|undefined, mainRevision:string|null|undefined, playSeconds=0
   let leaving=false, starting=false, picking=false, pickerGeneration=0
+  let activeMode:GameMode='survival'
   let writes=Promise.resolve()
 
   function status(message:string) {
@@ -44,7 +45,7 @@ export function saveMenu(start:Start, failed:(message:string)=>void) {
     const next=writes.then(async()=>{
       const expected=confirmed ? confirmed.revision : mainRevision
       if (expected===undefined) throw new Error('请先在保存菜单中选择主存档。')
-      mainRevision=await writeSlot('main',expected,state)
+      mainRevision=await writeSlot(activeMode==='yard'?'yard':'main',expected,state)
     })
     writes=next.catch(()=>{})
     return next
@@ -59,14 +60,16 @@ export function saveMenu(start:Start, failed:(message:string)=>void) {
   }}
   window.addEventListener('pagehide',checkpoint)
 
-  async function launch(expected:string|null|undefined, state?:Snapshot, promote=true) {
+  async function launch(expected:string|null|undefined, state?:Snapshot, promote=true, mode:GameMode='survival') {
     starting=true
     if (picker.open) picker.close()
     front.hidden=true
     try {
-      const next=await start(hooks,state)
+      activeMode=mode
+      const next=await start(hooks,state,mode)
       // Only publish a new main after the world, physics and first frame all restored.
-      if (promote && expected!==undefined) expected=await writeSlot('main',expected,next.snapshot())
+      const migrated=mode==='survival' && state && !state.homesteads
+      if ((promote || migrated) && expected!==undefined) expected=await writeSlot(mode==='yard'?'yard':'main',expected,next.snapshot())
       mainRevision=expected
       game=next
       next.begin()
@@ -100,7 +103,7 @@ export function saveMenu(start:Start, failed:(message:string)=>void) {
   }
 
   async function pick(mode:'save'|'load') {
-    if (picker.open || starting || leaving) return
+    if (activeMode==='yard' || picker.open || starting || leaving) return
     const generation=++pickerGeneration
     element('save-title').textContent=mode==='save'?'保存游戏':'读取存档'
     slotList.replaceChildren()
@@ -150,11 +153,32 @@ export function saveMenu(start:Start, failed:(message:string)=>void) {
         pause.inert=true
         await saveMain()
       }
-      else if (!await confirmAction('返回主菜单','这局游戏尚未写入主存档。确定离开吗？')) {leaving=false;return}
+      else if (!await confirmAction('返回主菜单','当前进度尚未保存。确定离开吗？')) {leaving=false;return}
       location.reload()
     } catch(error) {pause.inert=false;leaving=false;status(saveError(error))}
   }
 
+  element('start-yard').onclick=async()=>{
+    if (starting) return
+    starting=true
+    let entry:SlotEntry|undefined
+    try {entry=(await readSlots()).get('yard')} catch(error) {frontStatus.textContent=saveError(error)}
+    if(entry?.issue && !await confirmAction('重置测试存档',entry.issue+'。是否重新创建建造测试场？')){
+      starting=false;frontStatus.textContent=entry.issue;return
+    }
+    await launch(entry?.revision,entry?.record?.state,!entry?.record,'yard')
+  }
+  element('reset-yard').onclick=async()=>{
+    if (activeMode!=='yard' || !game?.resetYard || leaving || picking) return
+    picking=true
+    try {
+      if(!await confirmAction('清空测试场','删除测试场里的所有构件，并回到起点？'))return
+      game.resetYard()
+      if(mainRevision!==undefined)await saveMain()
+      status('测试场已清空。')
+    } catch(error){status(saveError(error))}
+    finally {picking=false}
+  }
   fresh.onclick=async()=>{
     if (starting) return
     starting=true

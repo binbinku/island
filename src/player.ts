@@ -30,7 +30,7 @@ export class IslandPlayer {
 
   constructor(private readonly obstacles: ObstacleGrid, private readonly rocks: Outcrops['surfaces'],
     private readonly vehicleBlocks = (_x:number,_z:number,_y?:number)=>false, private readonly levels=new BuildingLevels(),
-    savedBeach?:PlayerSave['beach']) {
+    savedBeach?:PlayerSave['beach'], private readonly yard=false) {
     const beach = savedBeach ?? chooseCoastalSpawn(obstacles, rocks)
     this.spawn = new THREE.Vector3(beach.x, beach.y, beach.z)
     this.beachYaw = this.spawnYaw = beach.yaw
@@ -66,7 +66,7 @@ export class IslandPlayer {
   reset() {
     this.body.position.copy(this.spawn)
     this.distance = this.verticalSpeed = 0
-    this.pitch = THREE.MathUtils.degToRad(7)
+    this.pitch = THREE.MathUtils.degToRad(this.yard?-25:7)
     this.clearInput()
     this.grounded = true
     this.yaw = this.spawnYaw
@@ -110,11 +110,11 @@ export class IslandPlayer {
 
   private floorAt(x:number,z:number,limit:number,radius:number,terrainFloor?:number) {
     if (terrainFloor===undefined) {
-      const bed=heightAt(x,z), water=inlandWaterAt(x,z,bed)
+      const bed=this.yard?1:heightAt(x,z), water=this.yard?undefined:inlandWaterAt(x,z,bed)
       terrainFloor=water?.kind==='ice' ? water.level : bed
     }
-    return Math.max(terrainFloor, this.levels.height(x,z,limit),
-      dockFloorAt(x,z) ?? -Infinity, radius ? this.rocks.clearance(x,z,radius) : this.rocks.at(x,z))
+    return Math.max(terrainFloor, this.levels.height(x,z,limit,false,this.grounded ? .18 : 0),
+      (this.yard?undefined:dockFloorAt(x,z)) ?? -Infinity, radius ? this.rocks.clearance(x,z,radius) : this.rocks.at(x,z))
   }
 
   dropSpot(available:(spot:THREE.Vector3)=>boolean) {
@@ -157,15 +157,18 @@ export class IslandPlayer {
   }
 
   private canStep(east: number, north: number, length: number) {
-    if (Math.max(Math.abs(east), Math.abs(north)) >= span / 2 - 0.3) return false
-    const bed = heightAt(east, north)
-    const water = inlandWaterAt(east, north, bed)
+    if (Math.max(Math.abs(east), Math.abs(north)) >= (this.yard?110:span / 2) - 0.3) return false
+    const bed = this.yard?1:heightAt(east, north)
+    const water = this.yard?undefined:inlandWaterAt(east, north, bed)
     if (water && water.kind !== 'ice' && water.level - bed > 0.35) return false
     const floor = this.floorAt(east,north,this.body.position.y+length*1.05+.003,.3,water?.kind==='ice' ? water.level : bed)
     const feet=Math.max(floor,this.body.position.y)
-    if(this.obstacles.blocked(east,north,.3,feet+.015,feet+1.8) || this.vehicleBlocks(east,north,feet))return false
+    if(this.obstacles.blocked(east,north,.3,feet+.015,feet+1.8,undefined,true) || this.vehicleBlocks(east,north,feet))return false
     if(this.levels.height(east,north,feet+.3,true)<feet+1.94)return false
-    return floor >= -0.35 && floor <= this.body.position.y + length * 1.05 + 0.002
+    if(floor < -.35)return false
+    if(floor <= this.body.position.y + length*1.05+.002)return true
+    const step=this.body.position.y+.19
+    return this.grounded && floor<=step && this.levels.built?.height(east,north,step)===floor
   }
 
   update(delta: number) {

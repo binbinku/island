@@ -10,6 +10,8 @@ import { busStops, dockFeeders, gridLines, roadside, windFeeders, windTurbines }
 
 export type MapPoint = { east: number; south: number; facing?: number }
 const resolution = 512
+type HomePin={x:number;z:number;yaw:number;label:string}
+const homeSymbol='M-5 0 L0 -5 L5 0 H3.8 V4.6 H1 V1 H-1 V4.6 H-3.8 V0Z'
 const rockSymbol = 'M-5 3 L-4 -1 L-1 -4 L1 -4 L2 -1 L4 -2 L6 3 Z M-1 -4 L0 1 L2 -1'
 const rockIconScale = (pile: Outcrop) => Math.min(0.82, 0.34 + pile.radius/94)
 const windSymbol = 'M-0.7 5 L-0.5 0.4 L-4.9 2.1 L-3.6 0.6 L-0.7 -0.7 L-1.5 -5.1 L-0.2 -4.3 L0.6 -1 L4.7 1.5 L3 1.6 L0.6 0.5 L0.8 5Z'
@@ -112,7 +114,7 @@ function drawNetworks(brush: CanvasRenderingContext2D, ink: number) {
 }
 
 function drawMarkers(brush: CanvasRenderingContext2D, piles: Outcrop[], sx: (x: number) => number,
-  sy: (z: number) => number, viewWidth: number, viewHeight: number) {
+  sy: (z: number) => number, viewWidth: number, viewHeight: number, homes:HomePin[]) {
   const symbol = new Path2D(rockSymbol)
   brush.fillStyle = '#dad5be'
   brush.strokeStyle = '#3a423b'
@@ -136,6 +138,7 @@ function drawMarkers(brush: CanvasRenderingContext2D, piles: Outcrop[], sx: (x: 
     brush.fillStyle=background; brush.fillRect(-4.7,-5,9.4,10)
     brush.fillStyle='#f4edd3'; brush.fill(new Path2D(path),'evenodd'); brush.restore()
   }
+  for(const home of homes)smallSymbol(home.x,home.z,homeSymbol,home.label==='我的基地'?'#26634d':'#795838')
   for (const [x,z] of windTurbines) smallSymbol(x,z,windSymbol,'#516a68')
   for (const stop of busStops) smallSymbol(...stop.platform,stopSymbol,'#3e6973')
   for (const site of places) {
@@ -171,6 +174,7 @@ function drawMarkers(brush: CanvasRenderingContext2D, piles: Outcrop[], sx: (x: 
     brush.fillText(text, x, y)
   }
   brush.fillStyle = '#ffe4aa'
+  for(const home of homes)label(home.label,home.x,home.z)
   for (const site of places) label(site.name,...site.entry)
   brush.fillStyle = '#fffbe5'
   for (const lake of lakes) label(lake.name, lake.east + lake.width, lake.south)
@@ -180,7 +184,7 @@ function drawMarkers(brush: CanvasRenderingContext2D, piles: Outcrop[], sx: (x: 
   }
 }
 
-export function fieldMap(piles: Outcrop[], rides:Ride[]) {
+export function fieldMap(piles: Outcrop[], rides:Ride[],homePins:()=>HomePin[]) {
   const dialog = document.querySelector<HTMLDialogElement>('#field-map')!
   const canvas = dialog.querySelector('canvas')!
   const marker = dialog.querySelector<HTMLElement>('.player-pin')!
@@ -194,7 +198,7 @@ export function fieldMap(piles: Outcrop[], rides:Ride[]) {
   compact.addEventListener('change', () => { details.open = !compact.matches })
   dialog.querySelector('.legend-rock path')!.setAttribute('d', rockSymbol)
   const legend = dialog.querySelector('.site-key')!
-  for (const [name,path] of [...Object.values(siteSymbols),['风机',windSymbol],['公交站',stopSymbol]]) {
+  for (const [name,path] of [...Object.values(siteSymbols),['风机',windSymbol],['公交站',stopSymbol],['玩家房屋',homeSymbol]]) {
     const item = document.createElement('span')
     const icon = document.createElementNS('http://www.w3.org/2000/svg','svg')
     icon.setAttribute('viewBox','-7 -7 14 14')
@@ -203,7 +207,8 @@ export function fieldMap(piles: Outcrop[], rides:Ride[]) {
     glyph.setAttribute('d',path)
     icon.append(glyph); item.append(icon,name); legend.append(item)
   }
-  const pins = [
+  let homes:HomePin[]=[]
+  const staticPins = [
     ...places.map(p => ({x:p.entry[0],z:p.entry[1],radius:7,target:{east:p.entry[0],south:p.entry[1],facing:p.facing},label:p.name+' · H 传送至入口'})),
     ...piles.map(p => ({x:p.east,z:p.south,radius:7*rockIconScale(p),target:{...p.entry,facing:p.yaw},
       label:biomeNames[p.biome]+' · '+formNames[p.form]+' · H 传送至岩堆入口'})),
@@ -215,6 +220,7 @@ export function fieldMap(piles: Outcrop[], rides:Ride[]) {
       x,z,radius:5,target:{east,south,facing:Math.atan2(east-cabinet[0],south-cabinet[1])},label:'风力发电机 · H 查看塔基接线',
     }))),
   ]
+  let pins=staticPins
   const vehicleMarkers = new Map<Ride,HTMLElement>()
   function markerFor(ride:Ride) {
     const existing=vehicleMarkers.get(ride)
@@ -292,7 +298,7 @@ export function fieldMap(piles: Outcrop[], rides:Ride[]) {
     brush.drawImage(terrain, 0, 0, resolution, resolution)
     drawNetworks(brush, Math.min(1, resolution / side))
     brush.restore()
-    drawMarkers(brush, piles, screenX, screenY, width, height)
+    drawMarkers(brush, piles, screenX, screenY, width, height,homes)
     marker.style.left = screenX(playerX) + 'px'
     marker.style.top = screenY(playerZ) + 'px'
     for (const ride of rides) {
@@ -382,6 +388,8 @@ export function fieldMap(piles: Outcrop[], rides:Ride[]) {
     get target() { return target },
     show(east: number, south: number, yaw: number) {
       terrain ??= drawLand()
+      homes=homePins()
+      pins=[...staticPins,...homes.map(h=>({x:h.x,z:h.z,radius:7,target:{east:h.x,south:h.z,facing:h.yaw},label:h.label+' · H 传送至入口'}))]
       for (const {kind, item} of vehicleKeys) item.hidden = !rides.some(ride => ride.kind === kind)
       playerX = east
       playerZ = south

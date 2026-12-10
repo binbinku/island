@@ -2,13 +2,13 @@ import { InstancedMesh, Matrix3, Matrix4, Raycaster, Vector2, Vector3, Perspecti
 import type { createArchitecture } from './architecture'
 import { IslandPlayer } from './player'
 import type { Fleet, Ride, VehicleKind } from './vehicles'
-import { biomeNames, dominantBiome, sampleBiome, type Biome } from './biomes'
+import { biomeNames, dominantBiome, sampleBiome } from './biomes'
 import { heightAt, span, surfaceHeightAt } from './terrain'
 import { fieldMap, type MapPoint } from './fieldMap'
 import type { Outcrops } from './outcrops'
 import { placeAt } from './places'
 import { viewDistance } from './visibility'
-import { isTool, items, SurvivalInventory } from './survival'
+import { bagSize, isStorage, isTool, items, SurvivalInventory } from './survival'
 import { resourcePrompt, type HarvestWorld, type ResourceNode } from './harvesting'
 import { inventoryHud } from './inventoryHud'
 import { itemSpawner } from './itemSpawner'
@@ -16,13 +16,17 @@ import type { Furnace, FurnaceWorld } from './furnaces'
 import type { GroundItems } from './groundItems'
 import { dockFloorAt } from './dockDeck'
 import { resourceDebugHud } from './resourceDebugHud'
+import { buildWheel } from './buildWheel'
+import type { ConstructionWorld } from './construction'
+import { parts } from './constructionRules'
+import type { Container } from './storage'
 import { point, type Snapshot } from './saveData'
 
 export type SaveHooks = {checkpoint:()=>void; played:(seconds:number)=>void}
 
 export function exploration(canvas: HTMLCanvasElement, player: IslandPlayer, surfaces: Mesh[], outcrops: Outcrops, buildings: Mesh[], fleet: Fleet,
-  architecture:ReturnType<typeof createArchitecture>, resources:HarvestWorld, groundItems:GroundItems, furnaces:FurnaceWorld, renderBackdrop: (camera: PerspectiveCamera)=>void,
-  saves:SaveHooks, saved?:Snapshot['exploration']) {
+  architecture:Pick<ReturnType<typeof createArchitecture>,'doors'|'levels'>, resources:HarvestWorld, groundItems:GroundItems, furnaces:FurnaceWorld, renderBackdrop: (camera: PerspectiveCamera)=>void,
+  saves:SaveHooks, construction:ConstructionWorld, saved?:Snapshot['exploration']) {
   const pause = document.querySelector<HTMLDialogElement>('#pause-menu')!
   const savePicker=document.querySelector<HTMLDialogElement>('#save-picker')!
   const saveConfirm=document.querySelector<HTMLDialogElement>('#save-confirm')!
@@ -35,6 +39,12 @@ export function exploration(canvas: HTMLCanvasElement, player: IslandPlayer, sur
   fly.rotation.order='YXZ'
   let flying=false, ride: Ride | undefined, ready=false
   const survival = new SurvivalInventory()
+  const yard=construction.free
+  function equipYard(){
+    survival.reset();survival.slots.fill(null)
+    for (const [i,item] of (['blueprint','hammer','stoneAxe','smallBox','largeBox','cupboard'] as const).entries())survival.slots[bagSize+i]={item,count:1}
+  }
+  if(yard)equipYard()
   if (saved) {
     survival.restore(saved.inventory)
     if (saved.ride!==null) {
@@ -54,7 +64,13 @@ export function exploration(canvas: HTMLCanvasElement, player: IslandPlayer, sur
     closeBag()
     report('熔炉已收回背包')
     return true
+  },construction.storage,yard,box=>{
+    if(construction.storage.stow(box,survival)){
+      closeBag()
+      report(items[box.state.kind].name+'已收回背包')
+    }
   })
+  if(yard){inventory.itemIcons();inventory.refresh()}
   const spawner=itemSpawner(inventory.itemIcons,item=>{
     if (survival.receive(item,'bag')) {
       inventory.refresh()
@@ -67,12 +83,11 @@ export function exploration(canvas: HTMLCanvasElement, player: IslandPlayer, sur
   let survivalTime: number | undefined
   let resourceTime:number|undefined, nextSwing=0
   const cameraNow = () => flying ? fly : ride ? fleet.camera : player.camera
-  const paused = () => !ready || pause.open || map.dialog.open || inventory.dialog.open || spawner.dialog.open
-  const hints = document.querySelector<HTMLElement>('#walk-hints')!
-  const readout = document.querySelector<HTMLElement>('#walk-readout')!
+  const wheel=buildWheel(construction,()=>{clearInput();lock()})
+  const paused = () => wheel.dialog.open || !ready || pause.open || map.dialog.open || inventory.dialog.open || spawner.dialog.open
   const reticle = document.querySelector<HTMLElement>('#reticle')!
   const feedback = document.querySelector<HTMLElement>('#travel-status')!
-  const map = fieldMap(outcrops.piles,fleet.rides)
+  const map = fieldMap(outcrops.piles,fleet.rides,()=>construction.homePins())
   const ray = new Raycaster(), center = new Vector2()
   ray.far = viewDistance
   const targets = [...surfaces, ...buildings], builtSurfaces = new Set<Object3D>(buildings)
@@ -86,21 +101,17 @@ export function exploration(canvas: HTMLCanvasElement, player: IslandPlayer, sur
   }
   const moveKeys = new Set(['KeyW','KeyA','KeyS','KeyD','KeyQ','Space','ShiftLeft','ShiftRight'])
   let press: {id: number; x: number; y: number; dragged: boolean} | undefined
-  let inputGeneration=0, hadLock=false, lastText=''
-  let biome: Biome='temperate'
+  let inputGeneration=0, hadLock=false
   function updateMode() {
     document.body.dataset.mode=flying?'fly':ride?.kind ?? 'walk'
     player.setView(!ride,!flying && !ride)
     godButton.textContent=flying?'关闭上帝模式':'开启上帝模式'
-    hints.textContent=flying?'WASD 飞行 · 空格升 / Q 降 · Shift 加速':ride?.kind==='heli'
-      ? 'W/S 前后 · A/D 转向 · 空格升 / Q 降 · 着陆后 E 离开'
-      :ride?'W/S 前进倒车 · A/D 转向 · 空格刹车 · E 下车':'WASD 移动 · Shift 跑 · 空格跳 · E 拾取 / 开门 / 熔炉 / 驾驶 · Tab 背包与制作 · ~ 刷物品 · 1–6 选物品 · 左键采集 / 使用 / 出拳 · 右键右拳 · H 传送'
   }
   function cancelPress() {
     inputGeneration++
     press=undefined
   }
-  function clearInput() {tickFurnaces();furnaceTime=undefined;player.clearInput();cancelPress();ride?.setDriving(true);survivalTime=resourceTime=undefined}
+  function clearInput() {construction.ghost.visible=false;construction.storage.hidePreview();tickFurnaces();furnaceTime=undefined;player.clearInput();cancelPress();ride?.setDriving(true);survivalTime=resourceTime=undefined}
   let acquiring: Promise<boolean> | undefined
   function lock(): Promise<boolean> {
     canvas.focus({preventScroll:true})
@@ -161,14 +172,14 @@ export function exploration(canvas: HTMLCanvasElement, player: IslandPlayer, sur
     unlock()
   }
   function closeMap(relock=true) {map.dialog.close();clearInput();if(relock)lock()}
-  function openBag(furnace?:Furnace) {
-    clearInput();inventory.show(furnace);unlock()
+  function openBag(furnace?:Furnace,container?:Container) {
+    clearInput();inventory.show(furnace,container);unlock()
     if (!flying && !ride) player.setView(false,true)
     renderBackdrop(cameraNow())
   }
   function closeBag(relock=true) {inventory.close();updateMode();clearInput();if(relock)lock()}
   function closeSpawner(relock=true) {spawner.dialog.close();clearInput();if(relock)lock()}
-  const solidSurface=(x:number,z:number)=>Math.max(heightAt(x,z),outcrops.surfaces.at(x,z))
+  const solidSurface=(x:number,z:number)=>yard?1:Math.max(heightAt(x,z),outcrops.surfaces.at(x,z))
   const vehicleAt=(x:number,z:number,y:number)=>fleet.overlaps(x,z,y,0,.02)
   function dropBlocked(x:number,z:number,y:number) {
     const deck=dockFloorAt(x,z)
@@ -183,8 +194,12 @@ export function exploration(canvas: HTMLCanvasElement, player: IslandPlayer, sur
     const limit=visibleDrop ? drop.distance : hit?.distance
     const stove=furnaces.target(ray.ray,limit)
     const visibleStove=stove && resources.visible(ray.ray,stove.distance,solidSurface,dropBlocked,stove.furnace.obstacle)
-    const door=architecture.doors.target(player.camera,visibleStove ? stove.distance : limit)
+    const stoveLimit=visibleStove ? stove.distance : limit
+    const box=construction.storage.target(ray.ray,stoveLimit)
+    const visibleBox=box && resources.visible(ray.ray,box.distance,solidSurface,dropBlocked,box.container.obstacle)
+    const door=architecture.doors.target(player.camera,visibleBox ? box.distance : stoveLimit)
     if (door) return {kind:'door',door} as const
+    if (visibleBox) return {kind:'storage',container:box.container} as const
     if (visibleStove) return {kind:'furnace',furnace:stove.furnace} as const
     if (visibleDrop) return {kind:'drop',pile:drop.pile} as const
     if (hit) return {kind:'resource',node:hit.node} as const
@@ -192,11 +207,18 @@ export function exploration(canvas: HTMLCanvasElement, player: IslandPlayer, sur
     if (vehicle) return {kind:'vehicle',vehicle} as const
   }
   function gather(node:ResourceNode, tool:typeof survival.equipped) {
-    const message=resources.gather(node,tool,survival)
+    const message=resources.gather(node,tool,survival,groundItems)
     if (message) { inventory.refresh(); report(message) }
   }
   function primaryAction() {
     const item=survival.equipped
+    if(isStorage(item)){
+      if(!flying && !ride){report(construction.storage.deploy(player,item,survival));inventory.refresh()}
+      return
+    }
+    if (!flying && !ride && item==='blueprint'){
+      report(construction.place(player,survival));inventory.refresh();return
+    }
     if (item==='furnace' && !flying && !ride) {
       if (!placementPreview()) {report('请瞄准 3 米内的干燥平坦空地');return}
       furnaces.deploy(survival);inventory.refresh();report('熔炉已摆放')
@@ -204,8 +226,16 @@ export function exploration(canvas: HTMLCanvasElement, player: IslandPlayer, sur
       if (ride || flying || performance.now()<nextSwing) return
       nextSwing=performance.now()+500
       player.swingTool()
+      const piece=construction.target(player)
+      if(piece){report(construction.strike(piece,survival,item!=='hammer'));inventory.refresh();return}
+      if(item==='hammer'){report('瞄准附近的自建构件');return}
       const target=actionTarget()
       if (target?.kind==='resource') gather(target.node,item)
+    } else if (item==='fuel' && !flying && !ride && !yard) {
+      groundItems.spawn(item,player)
+      const index=bagSize+survival.selected
+      if (--survival.slots[index]!.count===0) survival.slots[index]=null
+      inventory.refresh();report('已放下燃油')
     } else if (item) {
       const message=survival.use()
       inventory.refresh()
@@ -228,7 +258,10 @@ export function exploration(canvas: HTMLCanvasElement, player: IslandPlayer, sur
       if(!fleet.leave(ride,player)){report('请先停稳，在平坦陆地上离开载具');return}
       ride=undefined
     } else {
+      const piece=construction.target(player)
+      if(piece?.kind==='door'){const issue=construction.toggle(piece,player);if(issue)report(issue);return}
       const target=actionTarget()
+      if (target?.kind==='storage') {openBag(undefined,target.container);return}
       if (target?.kind==='furnace') {openBag(target.furnace);return}
       if (target?.kind==='drop') {
         const message=groundItems.pickUp(target.pile,survival)
@@ -281,12 +314,9 @@ export function exploration(canvas: HTMLCanvasElement, player: IslandPlayer, sur
     if(map.dialog.open)closeMap()
     report('已传送到目标位置')
   }
-  document.querySelector('#map-button')!.addEventListener('click',()=>{if(!paused())openMap()})
-  document.querySelector('#bag-button')!.addEventListener('click',()=>{if(!paused())openBag()})
   document.querySelector('#bag-close')!.addEventListener('click',()=>closeBag())
   document.querySelector('#item-spawner-close')!.addEventListener('click',()=>closeSpawner())
   document.querySelector('#map-close')!.addEventListener('click',()=>closeMap())
-  document.querySelector('#pause-button')!.addEventListener('click',openPause)
   document.querySelector('#resume-game')!.addEventListener('click',resume)
   godButton.addEventListener('click',toggleFlight)
   spawnButtons.forEach(button=>button.addEventListener('click',()=>spawnVehicle(button.dataset.spawn as VehicleKind)))
@@ -307,7 +337,11 @@ export function exploration(canvas: HTMLCanvasElement, player: IslandPlayer, sur
   })
   canvas.addEventListener('mousedown',e=>{
     if(paused())return
-    if(e.button===2 && !flying && !ride)player.punch('right')
+    if(e.button===2 && !flying && !ride){
+      if(survival.equipped==='blueprint' || survival.equipped==='hammer'){
+        clearInput();wheel.show(survival.equipped==='hammer');unlock();e.preventDefault()
+      }else player.punch('right')
+    }
     if(e.button===0 && !press && document.pointerLockElement===canvas)primaryAction()
   })
   canvas.addEventListener('contextmenu',e=>e.preventDefault())
@@ -336,7 +370,8 @@ export function exploration(canvas: HTMLCanvasElement, player: IslandPlayer, sur
   })
   window.addEventListener('keydown',e=>{
     if(!ready || pause.inert || savePicker.open || saveConfirm.open || e.metaKey || e.ctrlKey || e.altKey)return
-    if(e.code==='Backquote' && !ride && !flying && (spawner.dialog.open || !document.querySelector('dialog[open]'))){
+    if(wheel.dialog.open)return
+    if(e.code==='Backquote' && !yard && !ride && !flying && (spawner.dialog.open || !document.querySelector('dialog[open]'))){
       e.preventDefault();if(e.repeat)return
       if(spawner.dialog.open)closeSpawner()
       else {clearInput();spawner.show();unlock()}
@@ -363,14 +398,19 @@ export function exploration(canvas: HTMLCanvasElement, player: IslandPlayer, sur
       return
     }
     if(inventory.dialog.open)return
-    if(e.code==='KeyG' || e.code==='KeyH'){
+    if(!yard && (e.code==='KeyG' || e.code==='KeyH')){
       e.preventDefault();if(e.repeat)return
       if(e.code==='KeyH')debugTravel();else if(map.dialog.open)closeMap();else openMap()
       return
     }
     if(map.dialog.open)return
     if(e.code==='KeyE' && !e.repeat)interact()
-    if(e.code==='KeyR' && !e.repeat && !ride && !flying){cancelPress();player.reset()}
+    if(e.code==='KeyR' && !e.repeat && !ride && !flying){
+      cancelPress()
+      if(survival.equipped==='blueprint')construction.rotation++
+      else if(isStorage(survival.equipped))construction.storage.rotation++
+      else player.reset()
+    }
     if(moveKeys.has(e.code)){
       e.preventDefault()
       if(!ride && !flying && e.code==='Space'){if(!e.repeat)player.jump()}
@@ -378,7 +418,7 @@ export function exploration(canvas: HTMLCanvasElement, player: IslandPlayer, sur
     }
   })
   window.addEventListener('keyup',e=>player.keys.delete(e.code))
-  function blur() {clearInput();if(map.dialog.open)closeMap(false);if(inventory.dialog.open)closeBag(false);if(spawner.dialog.open)closeSpawner(false);openPause()}
+  function blur() {if(wheel.dialog.open)wheel.dialog.close();clearInput();if(map.dialog.open)closeMap(false);if(inventory.dialog.open)closeBag(false);if(spawner.dialog.open)closeSpawner(false);openPause()}
   window.addEventListener('blur',blur)
   document.addEventListener('visibilitychange',()=>{
     if (!document.hidden) return
@@ -389,8 +429,11 @@ export function exploration(canvas: HTMLCanvasElement, player: IslandPlayer, sur
   const noInput=new Set<string>()
   function occupied(node:ResourceNode) {
     const p=player.body.position
+    const playerRadius=node.kind==='oilBarrel' ? .30 : .32
     return (!ride && p.y<node.base+node.height && p.y+1.9>node.base &&
-      Math.hypot(p.x-node.x,p.z-node.z)<node.radius+.32) ||
+      Math.hypot(p.x-node.x,p.z-node.z)<node.radius+playerRadius) ||
+      (node.kind==='oilBarrel' && groundItems.overlaps(node.x,node.z,node.radius,node.base,node.base+node.height)) ||
+      construction.overlaps(node.x,node.z,node.base,node.radius,node.height) || construction.storage.overlaps(node.x,node.z,node.base,node.radius,node.height) ||
       furnaces.overlaps(node) || fleet.overlaps(node.x,node.z,node.base,node.radius,node.height)
   }
   function placementPreview() {
@@ -404,11 +447,10 @@ export function exploration(canvas: HTMLCanvasElement, player: IslandPlayer, sur
     furnaces.advance(elapsed,cameraNow().position)
     if (inventory.furnaceOpen) {inventory.refreshFurnace(true);saves.played(elapsed)}
   }
-  const format = (metres: number) => metres < 1000 ? Math.floor(metres) + ' m' : (metres / 1000).toFixed(2) + ' km'
   function update(delta:number) {
     if(paused())return cameraNow()
     const now=performance.now()
-    if (!flying && survivalTime!==undefined && survival.advance((now-survivalTime)/1000)) {
+    if (!yard && !flying && survivalTime!==undefined && survival.advance((now-survivalTime)/1000)) {
       if (survival.vitals.health===0) {
         if (ride) fleet.park(ride,player.spawn)
         ride=undefined
@@ -433,23 +475,37 @@ export function exploration(canvas: HTMLCanvasElement, player: IslandPlayer, sur
     resources.advance(elapsed,occupied)
     resourceTime=now
     const p=flying?fly.position:ride?.hull.position??player.body.position
+    if(!yard && construction.visitHomes(p))report('发现无主基地 · G 查看地图')
     const placing=!flying && !ride && survival.equipped==='furnace'
     const canPlace=placementPreview()
     const target=!flying && !ride ? actionTarget() : undefined
     debugResources(cameraNow(),p)
     prompt.hidden=!target && !placing
     prompt.classList.toggle('resource-prompt',target?.kind==='resource' || target?.kind==='drop')
-    const label=target?.kind==='furnace'?'E  打开熔炉':placing?(canPlace?'左键放置熔炉':'请瞄准 3 米内的平坦空地'):target?.kind==='door' ? (target.door.goal===0?'E  开门':'E  关门')
+    let label=target?.kind==='furnace'?'E  打开熔炉':placing?(canPlace?'左键放置熔炉':'请瞄准 3 米内的平坦空地'):target?.kind==='door' ? (target.door.goal===0?'E  开门':'E  关门')
       : target?.kind==='vehicle' ? 'E  驾驶'+target.vehicle.name
       : target?.kind==='drop' ? 'E  拾取'+items[target.pile.item].name+(target.pile.count>1 ? ' ×'+target.pile.count : '')
       : target?.kind==='resource' ? resourcePrompt(target.node,survival.equipped) : ''
+    construction.ghost.visible=false
+    const walking=!ride && !flying
+    if (!label && walking && !yard && survival.equipped==='fuel') label='左键 放下燃油'
+    const aimPiece=walking && survival.equipped!=='blueprint'?construction.target(player):undefined
+    if(aimPiece?.kind==='door')label='E  '+(aimPiece.open?'关门':'开门')
+    if(walking && survival.equipped==='blueprint')label=construction.preview(player,survival).label
+    if(walking && survival.equipped==='hammer')label=aimPiece?construction.toolLabel(aimPiece):'瞄准构件 · 右键选择锤子操作'
+    if(aimPiece && isTool(survival.equipped) && survival.equipped!=='hammer')label=parts[aimPiece.kind]+' · 耐久 '+aimPiece.hp+' · 左键敲击'
+    if(aimPiece?.kind==='door' && isTool(survival.equipped))label+=' · E '+(aimPiece.open?'关门':'开门')
+    const held=survival.equipped
+    if(walking && isStorage(held))label=construction.storage.preview(player,held).label
+    else construction.storage.hidePreview()
+    if(target?.kind==='storage'){
+      const box=target.container
+      label='E  打开'+items[box.state.kind].name
+      if(box.state.kind==='cupboard' && construction.storage.unclaimed(box))label+=' · 可认领基地'
+    }
+    prompt.hidden=!label
+    prompt.classList.toggle('build-prompt',!!aimPiece || construction.ghost.visible || survival.equipped==='hammer')
     if (prompt.textContent!==label) prompt.textContent=label
-    biome=dominantBiome(sampleBiome(p.x,p.z,heightAt(p.x,p.z)),biome)
-    const location=placeAt(p.x,p.z)?.name??biomeNames[biome]
-    const text=flying?'上帝模式 · '+location+' · 海拔 '+Math.round(p.y)+' m'
-      :ride?ride.name+' · '+Math.round(Math.abs(ride.speed)*3.6)+' km/h'+(ride.kind==='heli'?' · 离地 '+Math.round(fleet.altitude(ride))+' m':'')
-      :location+' · 已走 '+format(player.distance)+' · 距出生点 '+format(player.spawnDistance)
-    if(text!==lastText)readout.textContent=lastText=text
     saves.played(elapsed)
     return cameraNow()
   }
@@ -459,10 +515,10 @@ export function exploration(canvas: HTMLCanvasElement, player: IslandPlayer, sur
   }
   function currentLocation() {
     const p=flying?fly.position:ride?.hull.position??player.body.position
-    return placeAt(p.x,p.z)?.name ?? biomeNames[dominantBiome(sampleBiome(p.x,p.z,heightAt(p.x,p.z)),biome)]
+    return placeAt(p.x,p.z)?.name ?? biomeNames[dominantBiome(sampleBiome(p.x,p.z,heightAt(p.x,p.z)))]
   }
-  return {update,tickFurnaces,paused,cameraNow,snapshot,currentLocation,cameras:[player.camera,fly,fleet.camera],begin(){
-    ready=true;document.body.classList.add('walking');readout.hidden=reticle.hidden=false
+  return {resourceOccupied:occupied,resetYard(){construction.restore();construction.kind='foundation';construction.rotation=0;construction.action='upgrade';equipYard();player.reset();inventory.refresh();renderBackdrop(player.camera)},update,tickFurnaces,paused,cameraNow,snapshot,currentLocation,cameras:[player.camera,fly,fleet.camera],begin(){
+    ready=true;document.body.classList.add('walking');reticle.hidden=false
     updateMode();update(0);lock()
   }}
 }

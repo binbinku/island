@@ -81,7 +81,7 @@ function placeOutcrops() {
 // Index upward-facing render triangles in metre-sized cells for vertical queries.
 // Taking their upper envelope also resolves overlapping slabs in a stack.
 type Surface = { x: number; y: number; z: number; bx: number; bz: number; cx: number; cz: number; by: number; cy: number; inv: number }
-class RockSurfaces {
+export class RockSurfaces {
   private readonly cells = new Map<number,Surface[]>()
   private key(col: number, row: number) { return (row + 1024) * 2048 + col + 1024 }
 

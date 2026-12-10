@@ -1,6 +1,7 @@
 import * as T from 'three'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
-import type { Item } from './survival'
+import { storageModel } from './storageModel'
+import { isStorage, type Item } from './survival'
 import { furnaceModel } from './furnaceModel'
 
 const templates = new Map<Item,T.Group>()
@@ -20,7 +21,11 @@ export function supplyModel(item: Item) {
   function cylinder(top: number,bottom: number,height: number,y: number,color: number) {
     return mesh(new T.CylinderGeometry(top,bottom,height,24),color,0,y)
   }
-  if (item === 'water') {
+  if(isStorage(item)){
+    const model=storageModel(item)
+    model.scale.setScalar(item==='cupboard'?.13:.19)
+    model.position.y=-.045;group.add(model)
+  } else if (item === 'water') {
     const profile = [[.001,-.082],[.029,-.082],[.034,-.076],[.034,-.057],[.032,-.054],
       [.034,-.051],[.034,.045],[.032,.052],[.019,.069],[.014,.073],[.014,.084],[.001,.084]]
     mesh(new T.LatheGeometry(profile.map(([r,y])=>new T.Vector2(r,y)),24),0x70b4ca).material.roughness=.33
@@ -55,6 +60,17 @@ export function supplyModel(item: Item) {
     mesh(new RoundedBoxGeometry(.056,.005,.053,2,.002),0xd8c9aa,0,-.035,.026).rotation.x=.12
     const wrap=mesh(new T.CylinderGeometry(.0386,.0386,.015,36),0xa96351)
     wrap.rotation.z=Math.PI/2
+  } else if (item === 'fuel') {
+    // The grip is at the origin so the can hangs from the player's hand.
+    const enamel=0xb78239, seam=0x795b34
+    mesh(new RoundedBoxGeometry(.20,.23,.107,3,.018),enamel,0,-.153)
+    mesh(new RoundedBoxGeometry(.203,.014,.110,2,.005),seam,0,-.256)
+    for (const x of [-.038,.069]) mesh(new RoundedBoxGeometry(.018,.051,.032,2,.006),enamel,x,-.027)
+    mesh(new RoundedBoxGeometry(.125,.018,.032,2,.006),enamel,.015)
+    mesh(new T.CylinderGeometry(.023,.023,.021,12),0x49443a,-.071,-.034).rotation.z=.22
+    for (const z of [-.053,.053]) for (const angle of [-.69,.69]) {
+      mesh(new RoundedBoxGeometry(.009,.16,.007,1,.003),seam,0,-.15,z).rotation.z=angle
+    }
   } else if (item === 'wood') {
     const bark=mesh(new T.CylinderGeometry(.025,.037,.24,8),0x75543b)
     bark.rotation.z=-.22
@@ -71,6 +87,18 @@ export function supplyModel(item: Item) {
         grain.material.metalness=.55
       }
     }
+  } else if (item==='blueprint') {
+    const roll=cylinder(.019,.019,.23,.02,0xe3d0a0)
+    roll.rotation.z=.10
+    mesh(new T.BoxGeometry(.17,.207,.006),0x456779,.085,.02)
+    for(const x of [.022,.063,.104,.145])mesh(new T.BoxGeometry(.002,.153,.008),0xabc5bb,x,.02)
+    for(const y of [-.056,-.013,.031,.075])mesh(new T.BoxGeometry(.134,.002,.008),0xabc5bb,.084,y)
+    mesh(new T.BoxGeometry(.101,.005,.009),0xffdfa5,.086,.035).rotation.z=.72
+  } else if (item==='hammer') {
+    cylinder(.017,.022,.32,.065,0x805733)
+    for(const y of [-.065,-.052,-.039,-.026])cylinder(.023,.023,.007,y,0x59452e)
+    mesh(new RoundedBoxGeometry(.163,.079,.074,2,.009),0x62615a,0,.201)
+    for(const x of [-.075,.067])mesh(new T.BoxGeometry(.023,.083,.078),0x90928a,x,.201)
   } else if (item==='furnace') {
     const miniature=furnaceModel()
     miniature.scale.setScalar(.14);miniature.position.y=-.07

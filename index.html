@@ -19,6 +19,7 @@
         <p class="menu-meta">群岛自由探索 <span>／</span> 6 × 6 km 主岛</p>
         <button class="primary-action" id="continue-game" hidden>继续游戏</button>
         <button class="primary-action" id="start-game" autofocus>新游戏</button>
+        <button class="menu-action" id="start-yard">建造模式</button>
         <button class="menu-action" id="front-load">读取存档</button>
         <p id="front-status" class="save-status" role="status"></p>
       </div>
@@ -31,6 +32,7 @@
     </section>
     <dialog id="pause-menu" aria-labelledby="pause-title"><p class="menu-brand">Island</p><h2 id="pause-title">暂停菜单</h2>
       <button class="primary-action" id="resume-game">继续游戏</button>
+      <button class="menu-action" id="reset-yard" hidden>清空测试场</button>
       <div class="pause-save-actions">
         <button class="menu-action" id="game-save">保存游戏</button>
         <button class="menu-action" id="game-load">读取存档</button>
@@ -68,23 +70,6 @@
       <form method="dialog"><button value="cancel" autofocus>取消</button><button class="primary-action" value="accept">确认</button></form>
     </dialog>
     <main id="world" aria-label="温带、沙漠和雪地海岛三维场景"></main>
-    <header class="identity">
-      <div class="eyebrow"><i></i> ISLAND FIELD STUDY</div>
-      <h1>潮屿<span>MOTU</span></h1>
-      <p id="map-scale"></p>
-      <p id="walk-readout" hidden></p>
-    </header>
-    <aside class="bearing" aria-label="相机朝向">
-      <svg viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="21"/><g id="needle"><path d="M24 6l5 21-5-3z" fill="#f8f6df"/><path d="M24 6l-5 21 5-3z" fill="#98c1b6"/><path d="M24 42l-5-15 5-3 5 3z" fill="#344e52"/></g></svg>
-      <output id="heading">N · 000°</output>
-    </aside>
-    <div class="tools">
-      <button id="pause-button" aria-haspopup="dialog"><kbd>Esc</kbd> 菜单</button>
-      <button id="map-button" aria-haspopup="dialog"><kbd>G</kbd> 地图</button>
-      <button id="bag-button" aria-haspopup="dialog"><kbd>Tab</kbd> 背包</button>
-      <div id="hints" hidden><span id="walk-hints"></span></div>
-      <button id="toggle" aria-expanded="false" aria-controls="hints" title="展开操作提示" aria-label="展开操作提示"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m7 5 5 5-5 5"/></svg></button>
-    </div>
     <div id="reticle" aria-hidden="true" hidden></div>
     <div id="resource-labels" aria-hidden="true" hidden></div>
     <div id="hud-home">
@@ -96,6 +81,11 @@
         </section>
       </div>
     </div>
+    <dialog id="build-wheel" aria-labelledby="build-wheel-title">
+      <h2 id="build-wheel-title">建筑图纸</h2>
+      <div class="build-options"></div>
+      <button type="button" id="close-wheel">取消</button>
+    </dialog>
     <dialog id="item-spawner" aria-labelledby="item-spawner-title">
       <header>
         <h2 id="item-spawner-title">刷物品</h2>
@@ -144,6 +134,12 @@
           <output id="furnace-status"></output>
           <button id="furnace-toggle" type="button">点火</button>
           <button id="furnace-stow" type="button">收起熔炉</button>
+        </aside>
+        <aside id="storage-page" aria-labelledby="storage-title" hidden>
+          <header class="bag-heading"><h2 id="storage-title"></h2><span id="storage-capacity"></span></header>
+          <p id="storage-territory" hidden></p>
+          <div id="storage-slots" class="slot-grid" aria-label="容器物品"></div>
+          <footer><button id="storage-claim" type="button" hidden>认领基地</button><button id="storage-stow" type="button">收起容器</button><output id="storage-feedback"></output></footer>
         </aside>
       </section>
     </dialog>

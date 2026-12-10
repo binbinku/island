@@ -33,6 +33,10 @@ export class GroundItems {
       }
       return true
     })
+    this.spawnAt(item,position)
+  }
+
+  spawnAt(item:Item,position:Point) {
     for (const pile of this.piles) {
       if (pile.item===item && pile.position.distanceToSquared(position)<.05**2) {
         pile.count++
@@ -42,9 +46,9 @@ export class GroundItems {
     this.add(item,1,position)
   }
 
-  overlaps(x:number,z:number,radius:number) {
+  overlaps(x:number,z:number,radius:number,base=-Infinity,top=Infinity) {
     for (const {bounds} of this.piles) {
-      if (x+radius>bounds.min.x && x-radius<bounds.max.x && z+radius>bounds.min.z && z-radius<bounds.max.z) return true
+      if (base<bounds.max.y && top>bounds.min.y && x+radius>bounds.min.x && x-radius<bounds.max.x && z+radius>bounds.min.z && z-radius<bounds.max.z) return true
     }
     return false
   }

@@ -6,7 +6,9 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test": "node --test tests/*.test.mjs",
+    "test:construction": "node --test tests/construction.test.mjs"
   },
   "dependencies": {
     "@dimforge/rapier3d-compat": "0.12.0",

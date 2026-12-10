@@ -30,12 +30,12 @@ function desktopMenu() {
   const world = new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve())))
     .then(()=>import('./main')).then(module=>module.createIsland())
   world.catch(error=>console.error('岛景初始化失败',error))
-  saveMenu(async(hooks,saved)=>{
+  saveMenu(async(hooks,saved,mode)=>{
     loading.hidden=false
     await stage('准备实时岛景',15)
     const {start}=await world
-    const game=await start(stage,hooks,saved)
-    return {snapshot:game.snapshot,begin() {
+    const game=await start(stage,hooks,saved,mode)
+    return {...game,begin() {
       document.body.classList.add('in-game')
       loading.hidden=true
       game.begin()

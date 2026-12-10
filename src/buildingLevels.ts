@@ -7,13 +7,14 @@ import type { ObstacleGrid } from './obstacles'
 type Deck={x:number;z:number;w:number;d:number;start:number;end:number}
 type LevelSite={b:Building; ground:number; cs:number; sn:number; decks:Deck[]}
 export class BuildingLevels {
+  built?:{height:(x:number,z:number,limit:number,above?:boolean)=>number}
   readonly floors:T.Mesh[]=[]
   private readonly sites:LevelSite[]=[]
 
   // Each height query is relative to the traveller, so a walkway can have
   // another traversable surface directly below it.
-  height(x:number,z:number,limit:number,above=false) {
-    let best=above?Infinity:-Infinity
+  height(x:number,z:number,limit:number,above=false,builtStep=0) {
+    let best=this.built?.height(x,z,limit+builtStep,above) ?? (above?Infinity:-Infinity)
     for(const {b,ground,cs,sn,decks} of this.sites) {
       const dx=x-b.x,dz=z-b.z
       const lx=cs*dx-sn*dz, lz=sn*dx+cs*dz

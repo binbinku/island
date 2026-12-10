@@ -59,10 +59,10 @@ export const windFeeders = windFarms.map(({terminal,turbines}) => {
 })
 
 type RoadPosition = {x:number; z:number; dx:number; dz:number; yaw:number}
-function lengthOf(road: Road) {
+export function lengthOf(road: Road) {
   return road.points.slice(1).reduce((sum,[x,z],i) => sum+Math.hypot(x-road.points[i][0],z-road.points[i][1]),0)
 }
-function along(road:Road, distance:number): RoadPosition {
+export function along(road:Road, distance:number): RoadPosition {
   for (let i=1;i<road.points.length;i++) {
     const [x,z]=road.points[i-1], [bx,bz]=road.points[i], length=Math.hypot(bx-x,bz-z)
     if (distance<=length || i===road.points.length-1) {

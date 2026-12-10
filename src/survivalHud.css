@@ -10,27 +10,8 @@
 }
 body:not(.in-game) #survival-hud,
 body:has(#field-map[open], #pause-menu[open]) #survival-hud,
-body:has(#backpack[open]) :is(.tools,.bearing,.identity,#reticle,#ride-prompt,#travel-status) { visibility:hidden; }
+body:has(#backpack[open]) :is(#reticle,#ride-prompt,#travel-status) { visibility:hidden; }
 body:has(#item-spawner[open]) :is(#reticle,#ride-prompt,#travel-status) { visibility:hidden; }
-body.in-game .tools {
-  top:clamp(100px,13vh,124px); bottom:auto; right:var(--edge); left:auto; transform:none;
-  width:auto; max-width:95vw; border-radius:5px; padding:1px 4px;
-  background:var(--glass); border:1px solid #ffffff96; color:var(--hud-ink);
-  box-shadow:0 3px 15px #16262324; backdrop-filter:blur(10px);
-}
-.tools :is(button,kbd) { color:var(--hud-ink); }
-.tools button:hover { color:#426e63; }
-.tools kbd { border-color:#657d7166; font-family:var(--hud-mono); }
-#bag-button { padding:6px 8px; white-space:nowrap; }
-.tools #hints {
-  position:absolute; top:calc(100% + 5px); right:0; width:max-content; max-width:min(285px,85vw);
-  padding:9px 12px; border-radius:5px; background:var(--glass); white-space:normal;
-  color:var(--hud-ink); font-size:12px; line-height:1.7;
-}
-.tools #toggle { width:26px; height:32px; }
-.tools #toggle svg { transform:rotate(-90deg); }
-.tools #toggle[aria-expanded="false"] svg { transform:rotate(90deg); }
-
 #survival-hud { pointer-events:none; color:var(--hud-ink); }
 #vitals {
   position:fixed; z-index:2; bottom:var(--belt-bottom); left:var(--edge);
@@ -119,7 +100,6 @@ body.in-game .tools {
   #vitals { bottom:max(12px,env(safe-area-inset-bottom)); width:155px; padding:7px 10px; gap:5px; }
   #bag-character { right:auto; left:var(--edge); bottom:calc(var(--belt-bottom) + 6 * var(--slot) + 4 * var(--slot-gap) + 90px);
     width:min(48vw,220px); height:clamp(64px,calc(100dvh - var(--belt-bottom) - 6 * var(--slot) - 123px),320px); }
-  body.in-game .tools { top:102px; }
   .slot-name { left:3px; }.slot-count { right:3px; }
 }
 @media (max-height:479px) {
@@ -195,6 +175,7 @@ body:has(dialog[open]) #resource-labels { visibility:hidden; }
 #resource-labels .tree { color:#a2f093; }
 #resource-labels .boulder { color:#94dfff; }
 #resource-labels .ore { color:#e5a9ff; }
+#resource-labels .oilBarrel { color:#ff9b87; }
 
 #item-spawner {
   width:min(540px,calc(100vw - 32px)); max-height:calc(100dvh - 32px); padding:clamp(16px,3vw,26px);
@@ -241,3 +222,25 @@ body:has(dialog[open]) #resource-labels { visibility:hidden; }
 #furnace-toggle { background:#f2e1bf; color:#3e3525; border:1px solid #ecddb8; }
 #furnace-stow { background:#eff4ec20; color:#f3f4ed; border:1px solid #eff4ec66; }
 #furnace-page > button:disabled { opacity:.55; }
+
+#recipes { max-height:52dvh; overflow:auto; }
+#backpack.storing {
+  --slot:clamp(20px,min(6.6vw,6.6dvh),68px);
+  --grid-width:calc(6 * var(--slot) + 5 * var(--slot-gap));
+  --storage-gap:clamp(12px,4vw,64px);
+}
+.storing #bag-character { display:none; }
+#backpack.storing #bag-panel {
+  width:calc(2 * var(--grid-width) + var(--storage-gap));
+  top:calc(var(--edge) + 54px); bottom:calc(var(--belt-bottom) + var(--slot) + 32px);
+  display:grid; grid-template-columns:1fr 1fr; gap:var(--storage-gap); align-items:start;
+}
+.storing #inventory-page { grid-area:1 / 1; }
+#storage-page { grid-area:1 / 2; max-height:100%; overflow:auto; scrollbar-width:thin; }
+#storage-capacity { font:500 12px var(--hud-mono); }
+#storage-territory { white-space:pre-line; font-size:13px; line-height:1.6; margin:0 0 8px; }
+#storage-page footer { display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin:9px 0 2px; }
+#storage-claim, #storage-stow { padding:6px 10px; color:#f2f5ec; background:#384a40; border:1px solid #b6c3b4; border-radius:4px; }
+#storage-stow:disabled { opacity:.55; }
+#storage-feedback { font-size:12px; }
+.storing .slot-name { display:none; }

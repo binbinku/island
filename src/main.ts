@@ -2,14 +2,18 @@ import * as THREE from 'three'
 import { createVehicles } from './vehicles'
 import { createOcean } from './ocean'
 import { createDaylight, initialMinutes, outdoorLampLevel } from './daylight'
-import { createTerrain, landAreaM2, mainIslandSpan } from './terrain'
+import { heightAt, inlandWaterAt, span, createTerrain } from './terrain'
 import { createGroundCover } from './groundCover'
 import { vegetation } from './vegetation'
 import { IslandPlayer } from './player'
 import { exploration, type SaveHooks } from './exploration'
-import type { Snapshot } from './saveData'
+import { reservedForScenery } from './infrastructureLayout'
+import { generateHomes } from './homeGeneration'
+import { ConstructionWorld } from './construction'
+import type { GameMode, Snapshot } from './saveData'
 import { FurnaceWorld } from './furnaces'
 import { GroundItems } from './groundItems'
+import { createOilBarrels } from './oilBarrels'
 import { createInlandSurfaces } from './inlandSurfaces'
 import { createOutcrops } from './outcrops'
 import { createAbandonedVehicles } from './abandonedVehicles'
@@ -23,8 +27,6 @@ import { createPostProcessing } from './postprocessing'
 
 const notice = document.querySelector<HTMLDivElement>('#notice')!
 export function createIsland() {
-  const mainKm = mainIslandSpan / 1000
-  document.querySelector('#map-scale')!.textContent = `主岛岸到岸 ≈ ${mainKm} × ${mainKm} km · 群岛陆地 ${(landAreaM2 / 1e6).toFixed(2)} km²`
   const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' })
   renderer.toneMapping = THREE.ACESFilmicToneMapping
   renderer.toneMappingExposure = 0.92
@@ -83,7 +85,13 @@ export function createIsland() {
     notice.textContent = '图形上下文已中断，请刷新页面重新载入海岛。'
     notice.hidden = false
   })
-  async function start(stage:(label:string,progress:number)=>Promise<void>, saves:SaveHooks, saved?:Snapshot) {
+  async function start(stage:(label:string,progress:number)=>Promise<void>, saves:SaveHooks, saved?:Snapshot, mode:GameMode='survival') {
+    if(mode==='yard'){
+      await stage('准备建造测试场',65)
+      renderer.setAnimationLoop(null)
+      const {startYard}=await import('./buildYard')
+      return startYard(renderer,saves,saved)
+    }
     await stage('装配聚落与道路',50)
     const buildings = createArchitecture(foliage.obstacles)
     const wrecks=createAbandonedVehicles(foliage.obstacles)
@@ -92,8 +100,24 @@ export function createIsland() {
     const fleet=createVehicles(foliage.obstacles,outcrops.surfaces)
     const player = new IslandPlayer(foliage.obstacles, outcrops.surfaces,fleet.blocks,buildings.levels,saved?.player.beach)
     player.faceSpawn(foliage.populateBeach(player.spawn,player.starterSpots,player.yaw))
+    // Generate existing resources first: older saves identify them by their exact coordinates.
+    const barrels=createOilBarrels(foliage.resources,outcrops)
+    scene.add(barrels.mesh)
     const groundItems=new GroundItems(saved?.drops)
     const furnaces=new FurnaceWorld(foliage.resources,outcrops,groundItems,fleet.overlaps,()=>{renderer.shadowMap.needsUpdate=true})
+    const construction=new ConstructionWorld(foliage.obstacles,{
+      height:heightAt,
+      groundIssue:(x,z)=>{
+        const y=heightAt(x,z)
+        if(Math.max(Math.abs(x),Math.abs(z))>span/2-1 || y<.3 || inlandWaterAt(x,z,y))return '需要干燥陆地'
+        if(reservedForScenery(x,z,.25) || outcrops.surfaces.at(x,z)>y+.035)return '此处有岛上设施或岩体'
+        return ''
+      },
+      occupied:(x,z,y,r,h)=>fleet.overlaps(x,z,y,r,h) || groundItems.overlaps(x,z,r,y,y+h) || foliage.resources.pickupAt(x,z,y,r,y+h),
+    },false,()=>{renderer.shadowMap.needsUpdate=true})
+    buildings.levels.built=construction
+    construction.restore(saved?.construction,saved?.containers,saved?.homesteads)
+    scene.add(construction.group)
     const beachYaw=player.yaw
     scene.add(fleet.group,groundItems.group,furnaces.group)
     await stage('铺设地表与河湖',83)
@@ -102,7 +126,7 @@ export function createIsland() {
     scene.add(...buildings.meshes,...buildings.levels.floors,...wrecks.meshes,createPavement(),player.body)
     scene.add(groundCover.group, infrastructure.group, docks.group)
     const { streetLighting } = infrastructure
-    streetLighting.illuminate(scene)
+    construction.storage.group.addEventListener('childadded',({child})=>streetLighting.illuminate(child))
     groundItems.group.addEventListener('childadded', ({child}) => {
       streetLighting.illuminate(child)
       renderer.shadowMap.needsUpdate=true
@@ -116,12 +140,28 @@ export function createIsland() {
       player.restore(saved.player)
     }
     furnaces.load(saved?.furnaces,player,beachYaw)
+    if(!saved?.homesteads){
+      await stage('在主岛搭建玩家基地',90)
+      const seed=saved
+        ? Math.imul(Math.round(player.spawn.x*1000),73856093)^Math.imul(Math.round(player.spawn.z*1000),19349663)
+        : crypto.getRandomValues(new Uint32Array(1))[0]
+      const plans=generateHomes(seed,player.spawn,construction.nextId,{
+        clear:(x,z,r)=>!foliage.obstacles.blocked(x,z,r) && !fleet.overlaps(x,z,heightAt(x,z)-2,r,12) &&
+          !groundItems.overlaps(x,z,r) && !outcrops.reserved(x,z,r),
+        reserved:(x,z,r)=>reservedForScenery(x,z,r) || foliage.resources.resourceInLot(x,z,r) ||
+          [player.spawn,player.body.position].some(p=>Math.hypot(p.x-x,p.z-z)<r+3),
+      })
+      construction.installHomes(plans)
+    }
+    construction.visitHomes(player.body.position)
+    streetLighting.illuminate(scene)
     renderer.shadowMap.needsUpdate = true
     function renderPlay(camera: THREE.PerspectiveCamera) {
       updatePlayShadows(camera)
       effects.render(camera)
     }
-    const view = exploration(canvas, player, surfaces, outcrops, [...buildings.meshes,...infrastructure.blockers,...docks.blockers,...wrecks.blockers],fleet,buildings,foliage.resources,groundItems,furnaces,renderPlay,saves,saved?.exploration)
+    const view = exploration(canvas, player, surfaces, outcrops, [...buildings.meshes,...infrastructure.blockers,...docks.blockers,...wrecks.blockers],fleet,buildings,foliage.resources,groundItems,furnaces,renderPlay,saves,construction,saved?.exploration)
+    if (saved) foliage.resources.waitForSpace(barrels.nodes,view.resourceOccupied)
     const timeSlider = document.querySelector<HTMLInputElement>('#island-time')!
     const timeReadout = document.querySelector<HTMLOutputElement>('#time-readout')!
     const timePresets = document.querySelectorAll<HTMLButtonElement>('.time-presets button')
@@ -171,19 +211,7 @@ export function createIsland() {
     window.addEventListener('resize', () => {
       if (view.paused()) renderPlay(view.cameraNow())
     })
-    const hints = document.querySelector<HTMLElement>('#hints')!
-    const toggle = document.querySelector<HTMLButtonElement>('#toggle')!
-    toggle.addEventListener('click', () => {
-      hints.hidden = !hints.hidden
-      toggle.setAttribute('aria-expanded', String(!hints.hidden))
-      toggle.title = hints.hidden ? '展开操作提示' : '收起操作提示'
-      toggle.setAttribute('aria-label', toggle.title)
-    })
-    const directions = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW']
-    const heading = document.querySelector<HTMLOutputElement>('#heading')!
-    const needle = document.querySelector('#needle')!
-    let lastHeading = -1, previousTime = 0
-    const direction = new THREE.Vector3()
+    let previousTime = 0
     await stage('准备第一人称视野',96)
     renderer.setAnimationLoop(null)
     fog.near = 250
@@ -197,7 +225,8 @@ export function createIsland() {
       const delta = previousTime ? Math.min((now - previousTime) / 1000, 0.08) : 0
       previousTime = now
       view.tickFurnaces()
-      if(view.paused())return
+      const lidMoving=construction.storage.animate(delta)
+      if(view.paused()){if(lidMoving)renderPlay(view.cameraNow());return}
       advanceClouds(delta)
       water.material.uniforms.time.value += delta
       inlandWater.time.value += delta
@@ -208,18 +237,11 @@ export function createIsland() {
       docks.updateLights(camera.position)
       groundCover.update(camera.position)
       water.position.set(Math.round(camera.position.x / 8) * 8, 0, Math.round(camera.position.z / 8) * 8)
-      camera.getWorldDirection(direction)
-      const bearing = Math.round(THREE.MathUtils.radToDeg(Math.atan2(direction.x, -direction.z)) + 360) % 360
-      if (bearing !== lastHeading) {
-        lastHeading = bearing
-        heading.value = directions[Math.round(bearing / 45) % 8] + ' · ' + String(bearing).padStart(3, '0') + '°'
-        needle.setAttribute('transform', 'rotate(' + -bearing + ' 24 24)')
-      }
       renderPlay(camera)
       notice.hidden = true
     })
     return {begin:view.begin, snapshot():Snapshot {
-      return {location:view.currentLocation(),minutes:timeSlider.valueAsNumber,player:player.snapshot(),
+      return {mode:'survival',homesteads:construction.homeSnapshot(),construction:construction.snapshot(),containers:construction.storage.snapshot(),location:view.currentLocation(),minutes:timeSlider.valueAsNumber,player:player.snapshot(),
         exploration:view.snapshot(),resources:foliage.resources.snapshot(),drops:groundItems.snapshot(),furnaces:furnaces.snapshot(),doors:buildings.doors.snapshot(),
         vehicles:fleet.rides.map(ride=>ride.snapshot())}
     }}

@@ -1,12 +1,12 @@
-export type Obstacle = { east: number; north: number; radius: number; height: number; base?: number; walkableTop?: boolean; halfWidth: number; halfDepth: number; cos: number; sin: number }
+export type Obstacle = { east: number; north: number; radius: number; height: number; base?: number; walkableTop?: boolean; stairTread?: boolean; landing?: boolean; halfWidth: number; halfDepth: number; cos: number; sin: number }
 
 export class ObstacleGrid {
   private readonly tiles = new Map<string, Obstacle[]>()
   revision = 0
   private readonly tileSize = 24
 
-  add(east: number, north: number, radius: number, height: number) {
-    return this.insert({ east, north, radius, height, halfWidth:0, halfDepth:0,cos:1,sin:0 })
+  add(east: number, north: number, radius: number, height: number, base?: number) {
+    return this.insert({ east, north, radius, height, base, halfWidth:0, halfDepth:0,cos:1,sin:0 })
   }
 
   addBox(east: number, north: number, width: number, depth: number, yaw: number, height: number, base?: number) {
@@ -47,12 +47,12 @@ export class ObstacleGrid {
     return o
   }
 
-  blocked(east: number, north: number, radius = 0.3, feet = -Infinity, head = Infinity, ignore?: Obstacle) {
+  blocked(east: number, north: number, radius = 0.3, feet = -Infinity, head = Infinity, ignore?: Obstacle | ((o:Obstacle)=>boolean), walking=false) {
     return this.visit(east,north,radius,radius,key => this.tiles.get(key)?.some(o => {
-      if (o===ignore) return false
+      if (o===ignore || (typeof ignore==='function' && ignore(o)) || (walking && o.stairTread)) return false
       // At landings the character radius overlaps the slab just before the foot
       // reaches its top. Allow the last stair tread to meet that edge.
-      const topTolerance=o.walkableTop ? .24 : 0
+      const topTolerance=walking && o.landing ? .32 : o.walkableTop ? .24 : 0
       if (o.base!==undefined && (feet>=o.base+o.height-topTolerance || head<=o.base)) return false
       const x=east-o.east, z=north-o.north
       const dx = Math.max(0,Math.abs(x*o.cos-z*o.sin)-o.halfWidth)
